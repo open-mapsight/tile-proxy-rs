@@ -15,7 +15,14 @@ use crate::php;
 use serde_json::Value;
 
 pub const PHP_OPS: &[&str] = &["colorFilter", "colorKey", "encode", "imgOpt", "merge"];
-pub const RUST_EXTENSION_OPS: &[&str] = &["tint", "recolor", "brightness", "contrast", "opacity", "grayscale"];
+pub const RUST_EXTENSION_OPS: &[&str] = &[
+    "tint",
+    "recolor",
+    "brightness",
+    "contrast",
+    "opacity",
+    "grayscale",
+];
 
 pub fn is_rust_extension(op: &str) -> bool {
     RUST_EXTENSION_OPS.contains(&op)
@@ -34,7 +41,9 @@ pub struct ColorKeyOptions {
 /// `ColorKeyOp::parseColors()`
 pub fn parse_hex_colors(raw: &Value, what: &str) -> Result<Vec<[i64; 3]>, String> {
     let list = php::array_values(raw).ok_or_else(|| format!("{what} must be a list"))?;
-    list.into_iter().map(|c| parse_hex_color(c).ok_or_else(|| format!("{what} must be #RRGGBB"))).collect()
+    list.into_iter()
+        .map(|c| parse_hex_color(c).ok_or_else(|| format!("{what} must be #RRGGBB")))
+        .collect()
 }
 
 pub fn parse_hex_color(v: &Value) -> Option<[i64; 3]> {
@@ -54,9 +63,21 @@ impl ColorKeyOptions {
         let colors = parse_hex_colors(cfg.get("colors").unwrap_or(&empty), "colorKey colors")
             .map_err(|_| "colorKey colors must be #RRGGBB".to_string())?;
         let fuzz = cfg.get("fuzz").map(php::to_int).unwrap_or(0);
-        let from_edges = cfg.get("fromEdges").filter(|v| !v.is_null()).map(php::to_bool).unwrap_or(true);
-        let soft = cfg.get("soft").filter(|v| !v.is_null()).map(php::to_bool).unwrap_or(false);
-        let feather = cfg.get("feather").filter(|v| !v.is_null()).map(php::to_int).unwrap_or(0);
+        let from_edges = cfg
+            .get("fromEdges")
+            .filter(|v| !v.is_null())
+            .map(php::to_bool)
+            .unwrap_or(true);
+        let soft = cfg
+            .get("soft")
+            .filter(|v| !v.is_null())
+            .map(php::to_bool)
+            .unwrap_or(false);
+        let feather = cfg
+            .get("feather")
+            .filter(|v| !v.is_null())
+            .map(php::to_int)
+            .unwrap_or(0);
         if feather < 0 {
             return Err("colorKey feather must be >= 0".into());
         }
@@ -70,7 +91,14 @@ impl ColorKeyOptions {
                 Some(p)
             }
         };
-        Ok(ColorKeyOptions { colors, fuzz, from_edges, soft, feather, protect_darker_than: protect })
+        Ok(ColorKeyOptions {
+            colors,
+            fuzz,
+            from_edges,
+            soft,
+            feather,
+            protect_darker_than: protect,
+        })
     }
 }
 
@@ -111,12 +139,19 @@ pub fn color_key(img: &mut GdImage, o: &ColorKeyOptions) -> Result<(), String> {
         return Err("colorKey requires `colors`".into());
     }
     let (w, h) = (img.width, img.height);
-    let targets = if o.from_edges { edge_flood_targets(img, o) } else { global_targets(img, o) };
+    let targets = if o.from_edges {
+        edge_flood_targets(img, o)
+    } else {
+        global_targets(img, o)
+    };
     for i in targets {
         let p = img.px[i];
         let (r, g, b) = (red(p), green(p), blue(p));
         let a = if o.soft {
-            soft_gd_alpha(min_chebyshev(r as i64, g as i64, b as i64, &o.colors), o.fuzz)
+            soft_gd_alpha(
+                min_chebyshev(r as i64, g as i64, b as i64, &o.colors),
+                o.fuzz,
+            )
         } else {
             ALPHA_MAX
         };
@@ -133,7 +168,9 @@ pub fn color_key(img: &mut GdImage, o: &ColorKeyOptions) -> Result<(), String> {
 }
 
 fn global_targets(img: &GdImage, o: &ColorKeyOptions) -> Vec<usize> {
-    (0..img.px.len()).filter(|&i| is_key_pixel(img.px[i], &o.colors, o.fuzz)).collect()
+    (0..img.px.len())
+        .filter(|&i| is_key_pixel(img.px[i], &o.colors, o.fuzz))
+        .collect()
 }
 
 fn edge_flood_targets(img: &GdImage, o: &ColorKeyOptions) -> Vec<usize> {
@@ -210,7 +247,11 @@ fn edge_flood_targets(img: &GdImage, o: &ColorKeyOptions) -> Vec<usize> {
 /// `ColorKeyOp::featherAlpha()`: `passes` × 3x3 [1 2 1; 2 4 2; 1 2 1]/16 on opacity.
 pub fn feather_alpha(img: &mut GdImage, passes: usize) {
     let (w, h) = (img.width, img.height);
-    let mut opacity: Vec<i64> = img.px.iter().map(|&p| (ALPHA_MAX - alpha(p)) as i64).collect();
+    let mut opacity: Vec<i64> = img
+        .px
+        .iter()
+        .map(|&p| (ALPHA_MAX - alpha(p)) as i64)
+        .collect();
     let mut next = opacity.clone();
     for _ in 0..passes {
         for y in 0..h {
@@ -221,7 +262,13 @@ pub fn feather_alpha(img: &mut GdImage, passes: usize) {
                         let nx = (x as i64 + dx).clamp(0, w as i64 - 1) as usize;
                         let ny = (y as i64 + dy).clamp(0, h as i64 - 1) as usize;
                         let k = dx.abs() + dy.abs();
-                        let weight = if k == 0 { 4 } else if k == 1 { 2 } else { 1 };
+                        let weight = if k == 0 {
+                            4
+                        } else if k == 1 {
+                            2
+                        } else {
+                            1
+                        };
                         sum += opacity[ny * w + nx] * weight;
                     }
                 }
@@ -289,8 +336,15 @@ pub enum ColorFilterKind {
 pub enum RasterOp {
     ColorKey(ColorKeyOptions),
     ColorFilter(ColorFilterKind),
-    Tint { color: [i64; 3], amount: i64 },
-    Recolor { from: Vec<[i64; 3]>, to: [i64; 3], fuzz: i64 },
+    Tint {
+        color: [i64; 3],
+        amount: i64,
+    },
+    Recolor {
+        from: Vec<[i64; 3]>,
+        to: [i64; 3],
+        fuzz: i64,
+    },
     Brightness(i64),
     Contrast(i64),
     Opacity(i64),
@@ -302,24 +356,37 @@ impl RasterOp {
     pub fn from_config(op: &str, cfg: &Value) -> Result<RasterOp, String> {
         Ok(match op {
             "colorKey" => RasterOp::ColorKey(ColorKeyOptions::from_config(cfg)?),
-            "colorFilter" => RasterOp::ColorFilter(match cfg.get("filter").and_then(Value::as_str) {
-                Some("reducedSaturation") => ColorFilterKind::ReducedSaturation,
-                Some("muted") => ColorFilterKind::Muted,
-                Some("culture") => ColorFilterKind::Culture,
-                other => {
-                    return Err(format!("Unsupported color filter: \"{}\"", other.unwrap_or_default()));
-                }
-            }),
+            "colorFilter" => {
+                RasterOp::ColorFilter(match cfg.get("filter").and_then(Value::as_str) {
+                    Some("reducedSaturation") => ColorFilterKind::ReducedSaturation,
+                    Some("muted") => ColorFilterKind::Muted,
+                    Some("culture") => ColorFilterKind::Culture,
+                    other => {
+                        return Err(format!(
+                            "Unsupported color filter: \"{}\"",
+                            other.unwrap_or_default()
+                        ));
+                    }
+                })
+            }
             "tint" => RasterOp::Tint {
-                color: cfg.get("color").and_then(parse_hex_color).ok_or("tint color must be #RRGGBB")?,
+                color: cfg
+                    .get("color")
+                    .and_then(parse_hex_color)
+                    .ok_or("tint color must be #RRGGBB")?,
                 amount: amount(cfg, "amount", 50, 0, 100, "tint")?,
             },
             "recolor" => RasterOp::Recolor {
                 from: parse_hex_colors(cfg.get("from").unwrap_or(&Value::Null), "recolor from")?,
-                to: cfg.get("to").and_then(parse_hex_color).ok_or("recolor to must be #RRGGBB")?,
+                to: cfg
+                    .get("to")
+                    .and_then(parse_hex_color)
+                    .ok_or("recolor to must be #RRGGBB")?,
                 fuzz: amount(cfg, "fuzz", 0, 0, 255, "recolor")?,
             },
-            "brightness" => RasterOp::Brightness(amount(cfg, "amount", 0, -100, 100, "brightness")?),
+            "brightness" => {
+                RasterOp::Brightness(amount(cfg, "amount", 0, -100, 100, "brightness")?)
+            }
             "contrast" => RasterOp::Contrast(amount(cfg, "amount", 0, -100, 100, "contrast")?),
             "opacity" => RasterOp::Opacity(amount(cfg, "amount", 100, 0, 100, "opacity")?),
             "grayscale" => RasterOp::Grayscale(amount(cfg, "amount", 100, 0, 100, "grayscale")?),
@@ -331,11 +398,14 @@ impl RasterOp {
         match self {
             RasterOp::ColorKey(o) => color_key(img, o)?,
             RasterOp::ColorFilter(kind) => color_filter_approx(img, kind),
-            RasterOp::Tint { color, amount } => map_rgb(img, |v, c| v + rdiv((color[c] - v) * amount, 100)),
+            RasterOp::Tint { color, amount } => {
+                map_rgb(img, |v, c| v + rdiv((color[c] - v) * amount, 100))
+            }
             RasterOp::Recolor { from, to, fuzz } => {
                 for p in img.px.iter_mut() {
                     if alpha(*p) < ALPHA_MAX
-                        && min_chebyshev(red(*p) as i64, green(*p) as i64, blue(*p) as i64, from) <= *fuzz
+                        && min_chebyshev(red(*p) as i64, green(*p) as i64, blue(*p) as i64, from)
+                            <= *fuzz
                     {
                         *p = pack(to[0] as u32, to[1] as u32, to[2] as u32, alpha(*p));
                     }
@@ -378,7 +448,10 @@ fn map_rgb(img: &mut GdImage, f: impl Fn(i64, usize) -> i64) {
 /// Parse and apply a list of op configs (as found after `src` in `ops`).
 pub fn apply_op_list(img: &mut GdImage, ops: &[Value]) -> Result<(), String> {
     for cfg in ops {
-        let name = cfg.get("op").and_then(Value::as_str).ok_or("op entry without `op`")?;
+        let name = cfg
+            .get("op")
+            .and_then(Value::as_str)
+            .ok_or("op entry without `op`")?;
         RasterOp::from_config(name, cfg)?.apply(img)?;
     }
     Ok(())
@@ -428,7 +501,11 @@ fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
     } else {
         (c, 0.0, x)
     };
-    (((r + m) * 255.0).floor(), ((g + m) * 255.0).floor(), ((b + m) * 255.0).floor())
+    (
+        ((r + m) * 255.0).floor(),
+        ((g + m) * 255.0).floor(),
+        ((b + m) * 255.0).floor(),
+    )
 }
 
 fn color_filter_approx(img: &mut GdImage, kind: &ColorFilterKind) {
@@ -449,7 +526,12 @@ fn color_filter_approx(img: &mut GdImage, kind: &ColorFilterKind) {
             ColorFilterKind::Culture => (h, s * 0.1, (l * 1.1).min(1.0), 0),
         };
         let (r, g, b) = hsl_to_rgb(h, s, l);
-        *p = pack(clamp255(r as i64), clamp255(g as i64), clamp255(b as i64), a);
+        *p = pack(
+            clamp255(r as i64),
+            clamp255(g as i64),
+            clamp255(b as i64),
+            a,
+        );
     }
 }
 
@@ -472,10 +554,21 @@ mod tests {
         GdImage::new_filled(w, h, pack(r, g, b, 0))
     }
     fn opts(colors: &[[i64; 3]], fuzz: i64, from_edges: bool) -> ColorKeyOptions {
-        ColorKeyOptions { colors: colors.to_vec(), fuzz, from_edges, soft: false, feather: 0, protect_darker_than: None }
+        ColorKeyOptions {
+            colors: colors.to_vec(),
+            fuzz,
+            from_edges,
+            soft: false,
+            feather: 0,
+            protect_darker_than: None,
+        }
     }
     fn assert_transparent(img: &GdImage, x: usize, y: usize) {
-        assert_eq!(alpha(img.get(x, y)), 127, "expected transparent pixel at ({x},{y})");
+        assert_eq!(
+            alpha(img.get(x, y)),
+            127,
+            "expected transparent pixel at ({x},{y})"
+        );
     }
     fn assert_rgb(img: &GdImage, x: usize, y: usize, r: u32, g: u32, b: u32) {
         assert_eq!(img.get(x, y), pack(r, g, b, 0), "pixel ({x},{y})");
@@ -485,13 +578,21 @@ mod tests {
 
     #[test]
     fn parse_colors_reads_hex_triples() {
-        let o = ColorKeyOptions::from_config(&json!({"colors": ["#000000", "#FFFFFF", "#0a141e"]})).unwrap();
+        let o = ColorKeyOptions::from_config(&json!({"colors": ["#000000", "#FFFFFF", "#0a141e"]}))
+            .unwrap();
         assert_eq!(o.colors, vec![[0, 0, 0], [255, 255, 255], [10, 20, 30]]);
     }
 
     #[test]
     fn parse_colors_rejects_invalid_values() {
-        for bad in [json!("#000"), json!("#00000000"), json!("000000"), json!("rgb(0,0,0)"), json!(0), json!([0, 0, 0])] {
+        for bad in [
+            json!("#000"),
+            json!("#00000000"),
+            json!("000000"),
+            json!("rgb(0,0,0)"),
+            json!(0),
+            json!([0, 0, 0]),
+        ] {
             let err = ColorKeyOptions::from_config(&json!({"colors": [bad]})).unwrap_err();
             assert_eq!(err, "colorKey colors must be #RRGGBB");
         }
@@ -500,7 +601,10 @@ mod tests {
     #[test]
     fn cut_image_requires_colors() {
         let mut img = solid(2, 2, 0, 0, 0);
-        assert_eq!(color_key(&mut img, &opts(&[], 0, false)).unwrap_err(), "colorKey requires `colors`");
+        assert_eq!(
+            color_key(&mut img, &opts(&[], 0, false)).unwrap_err(),
+            "colorKey requires `colors`"
+        );
     }
 
     #[test]
@@ -574,7 +678,14 @@ mod tests {
         let mut img = solid(1, 1, 4, 0, 0);
         color_key(&mut img, &o).unwrap();
         assert_eq!(alpha(img.get(0, 0)), 64);
-        assert_eq!((red(img.get(0, 0)), green(img.get(0, 0)), blue(img.get(0, 0))), (4, 0, 0));
+        assert_eq!(
+            (
+                red(img.get(0, 0)),
+                green(img.get(0, 0)),
+                blue(img.get(0, 0))
+            ),
+            (4, 0, 0)
+        );
 
         let mut img = solid(1, 1, 9, 0, 0);
         color_key(&mut img, &o).unwrap();
@@ -588,7 +699,11 @@ mod tests {
         let mut o = opts(&[[0, 0, 0]], 0, false);
         o.feather = 1;
         color_key(&mut img, &o).unwrap();
-        let (center, edge, corner) = (alpha(img.get(1, 1)), alpha(img.get(1, 0)), alpha(img.get(0, 0)));
+        let (center, edge, corner) = (
+            alpha(img.get(1, 1)),
+            alpha(img.get(1, 0)),
+            alpha(img.get(0, 0)),
+        );
         assert!(center > 0 && edge > 0);
         assert!(center > edge);
         assert!(edge > corner);
@@ -621,10 +736,14 @@ mod tests {
     #[test]
     fn parse_options_rejects_negative_feather_and_bad_protect() {
         assert_eq!(
-            ColorKeyOptions::from_config(&json!({"colors": ["#000000"], "feather": -1})).unwrap_err(),
+            ColorKeyOptions::from_config(&json!({"colors": ["#000000"], "feather": -1}))
+                .unwrap_err(),
             "colorKey feather must be >= 0"
         );
-        assert!(ColorKeyOptions::from_config(&json!({"colors": ["#000000"], "protectDarkerThan": 256})).is_err());
+        assert!(ColorKeyOptions::from_config(
+            &json!({"colors": ["#000000"], "protectDarkerThan": 256})
+        )
+        .is_err());
     }
 
     #[test]
@@ -633,7 +752,10 @@ mod tests {
             "colors": ["#ffffff"], "fuzz": "8", "fromEdges": 0, "soft": "yes", "feather": 2.9
         }))
         .unwrap();
-        assert_eq!((o.fuzz, o.from_edges, o.soft, o.feather), (8, false, true, 2));
+        assert_eq!(
+            (o.fuzz, o.from_edges, o.soft, o.feather),
+            (8, false, true, 2)
+        );
     }
 
     // ---- extension ops ----------------------------------------------------
@@ -650,7 +772,10 @@ mod tests {
     #[test]
     fn extension_ops_math() {
         let mut img = GdImage::new_filled(1, 1, pack(100, 150, 200, 20));
-        RasterOp::from_config("tint", &json!({"color": "#ff0000", "amount": 50})).unwrap().apply(&mut img).unwrap();
+        RasterOp::from_config("tint", &json!({"color": "#ff0000", "amount": 50}))
+            .unwrap()
+            .apply(&mut img)
+            .unwrap();
         assert_eq!(img.get(0, 0), pack(178, 75, 100, 20));
 
         let mut img = GdImage::new_filled(1, 1, pack(10, 128, 250, 0));
@@ -669,10 +794,13 @@ mod tests {
 
         let mut img = GdImage::new_filled(2, 1, pack(255, 255, 255, 5));
         img.set(1, 0, pack(250, 250, 250, 0));
-        RasterOp::from_config("recolor", &json!({"from": ["#ffffff"], "to": "#e8f0f8", "fuzz": 2}))
-            .unwrap()
-            .apply(&mut img)
-            .unwrap();
+        RasterOp::from_config(
+            "recolor",
+            &json!({"from": ["#ffffff"], "to": "#e8f0f8", "fuzz": 2}),
+        )
+        .unwrap()
+        .apply(&mut img)
+        .unwrap();
         assert_eq!(img.get(0, 0), pack(0xe8, 0xf0, 0xf8, 5));
         assert_eq!(img.get(1, 0), pack(250, 250, 250, 0));
     }
@@ -681,15 +809,24 @@ mod tests {
     fn extension_validation() {
         assert!(RasterOp::from_config("brightness", &json!({"amount": 101})).is_err());
         assert!(RasterOp::from_config("tint", &json!({"color": "red"})).is_err());
-        assert_eq!(RasterOp::from_config("unknown", &json!({})).unwrap_err(), "No op handler for `unknown`");
+        assert_eq!(
+            RasterOp::from_config("unknown", &json!({})).unwrap_err(),
+            "No op handler for `unknown`"
+        );
     }
 
     #[test]
     fn color_filter_approx_does_not_panic_on_grays() {
         let mut img = GdImage::new_filled(2, 1, pack(128, 128, 128, 0));
         img.set(1, 0, pack(255, 0, 0, 10));
-        RasterOp::ColorFilter(ColorFilterKind::Culture).apply(&mut img).unwrap();
-        RasterOp::ColorFilter(ColorFilterKind::Muted).apply(&mut img).unwrap();
-        RasterOp::ColorFilter(ColorFilterKind::ReducedSaturation).apply(&mut img).unwrap();
+        RasterOp::ColorFilter(ColorFilterKind::Culture)
+            .apply(&mut img)
+            .unwrap();
+        RasterOp::ColorFilter(ColorFilterKind::Muted)
+            .apply(&mut img)
+            .unwrap();
+        RasterOp::ColorFilter(ColorFilterKind::ReducedSaturation)
+            .apply(&mut img)
+            .unwrap();
     }
 }

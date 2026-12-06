@@ -7,8 +7,14 @@
 //! verifier and tests can prove the declared type matches the stored bytes.
 
 /// `Utils::SUPPORTED_IMAGE_MIME_TYPES`
-pub const SUPPORTED_IMAGE_MIME_TYPES: &[&str] =
-    &["image/bmp", "image/x-bmp", "image/gif", "image/jpeg", "image/png", "image/webp"];
+pub const SUPPORTED_IMAGE_MIME_TYPES: &[&str] = &[
+    "image/bmp",
+    "image/x-bmp",
+    "image/gif",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+];
 
 pub fn is_supported_image(mime: &str) -> bool {
     SUPPORTED_IMAGE_MIME_TYPES.contains(&mime)
@@ -87,10 +93,16 @@ mod tests {
 
     #[test]
     fn sniffs_common_tile_formats() {
-        assert_eq!(sniff(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0]), Some("image/png"));
+        assert_eq!(
+            sniff(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0]),
+            Some("image/png")
+        );
         assert_eq!(sniff(b"RIFF\x10\0\0\0WEBPVP8 "), Some("image/webp"));
         assert_eq!(sniff(&[0xff, 0xd8, 0xff, 0xe0]), Some("image/jpeg"));
-        assert_eq!(sniff(&[0x1a, 0x02, 0x78, 0x02]), Some("application/x-protobuf"));
+        assert_eq!(
+            sniff(&[0x1a, 0x02, 0x78, 0x02]),
+            Some("application/x-protobuf")
+        );
         assert_eq!(sniff(b"  {\"version\": 8}"), Some("application/json"));
         assert_eq!(sniff(b"tile not found"), None);
         assert!(is_supported_image("image/webp") && !is_supported_image("image/tiff"));

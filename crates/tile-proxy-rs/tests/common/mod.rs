@@ -80,7 +80,13 @@ pub struct Worker {
 impl Worker {
     pub fn spawn(mode: &str, path: &Path, timeout: f64, hold_us: u64) -> Worker {
         let mut child = Command::new(env!("CARGO_BIN_EXE_tile-proxy-rs"))
-            .args(["lock-worker", mode, &path.to_string_lossy(), &timeout.to_string(), &hold_us.to_string()])
+            .args([
+                "lock-worker",
+                mode,
+                &path.to_string_lossy(),
+                &timeout.to_string(),
+                &hold_us.to_string(),
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -88,7 +94,11 @@ impl Worker {
             .expect("spawn lock-worker");
         let stdin = child.stdin.take();
         let stdout = BufReader::new(child.stdout.take().unwrap());
-        Worker { child, stdin, stdout }
+        Worker {
+            child,
+            stdin,
+            stdout,
+        }
     }
     pub fn line(&mut self) -> String {
         let mut s = String::new();

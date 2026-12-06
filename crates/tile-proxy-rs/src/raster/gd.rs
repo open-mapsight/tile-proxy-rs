@@ -54,7 +54,11 @@ pub struct GdImage {
 
 impl GdImage {
     pub fn new_filled(width: usize, height: usize, color: u32) -> Self {
-        GdImage { width, height, px: vec![color; width * height] }
+        GdImage {
+            width,
+            height,
+            px: vec![color; width * height],
+        }
     }
 
     #[inline]
@@ -93,18 +97,30 @@ impl GdImage {
                     px.push(pack(v, v, v, a8_to_a7(p[1])));
                 }
             }
-            Samples::Gray { levels, bit_depth, trns } => {
+            Samples::Gray {
+                levels,
+                bit_depth,
+                trns,
+            } => {
                 let max = (1u32 << *bit_depth) - 1;
                 for &l in levels {
                     if Some(l) == *trns {
                         px.push(pack(0, 0, 0, ALPHA_MAX));
                     } else {
-                        let v = if *bit_depth < 8 { 255 * l as u32 / max } else { l as u32 };
+                        let v = if *bit_depth < 8 {
+                            255 * l as u32 / max
+                        } else {
+                            l as u32
+                        };
                         px.push(pack(v, v, v, 0));
                     }
                 }
             }
-            Samples::Palette { indices, palette, trns } => {
+            Samples::Palette {
+                indices,
+                palette,
+                trns,
+            } => {
                 let transparent_index = trns.iter().position(|&t| t == 0);
                 for &i in indices {
                     if Some(i as usize) == transparent_index {
@@ -117,14 +133,23 @@ impl GdImage {
                 }
             }
         }
-        GdImage { width: w, height: h, px }
+        GdImage {
+            width: w,
+            height: h,
+            px,
+        }
     }
 
     /// Straight RGBA8 with the GD→PNG alpha expansion (what `imagePng` would store).
     pub fn to_rgba8(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.px.len() * 4);
         for &p in &self.px {
-            out.extend_from_slice(&[red(p) as u8, green(p) as u8, blue(p) as u8, a7_to_a8(alpha(p))]);
+            out.extend_from_slice(&[
+                red(p) as u8,
+                green(p) as u8,
+                blue(p) as u8,
+                a7_to_a8(alpha(p)),
+            ]);
         }
         out
     }
@@ -203,7 +228,11 @@ mod tests {
         assert_eq!(a8_to_a7(0), 127);
         assert_eq!(a8_to_a7(126), 64);
         for a7 in 0..=127 {
-            assert_eq!(a8_to_a7(a7_to_a8(a7)), a7, "a7 {a7} must survive a PNG roundtrip");
+            assert_eq!(
+                a8_to_a7(a7_to_a8(a7)),
+                a7,
+                "a7 {a7} must survive a PNG roundtrip"
+            );
         }
     }
 
@@ -220,9 +249,24 @@ mod tests {
     fn palette_first_transparent_entry_becomes_black_transparent() {
         let scan = vec![0u8, 0, 1, 2];
         let plte = vec![10, 20, 30, 40, 50, 60, 70, 80, 90];
-        let png = png::encode_raw(3, 1, 8, 3, 0, &scan, &[(b"PLTE", plte), (b"tRNS", vec![255, 0, 128])]);
+        let png = png::encode_raw(
+            3,
+            1,
+            8,
+            3,
+            0,
+            &scan,
+            &[(b"PLTE", plte), (b"tRNS", vec![255, 0, 128])],
+        );
         let img = GdImage::from_png(&png).unwrap();
-        assert_eq!(img.px, vec![pack(10, 20, 30, 0), pack(0, 0, 0, 127), pack(70, 80, 90, 63)]);
+        assert_eq!(
+            img.px,
+            vec![
+                pack(10, 20, 30, 0),
+                pack(0, 0, 0, 127),
+                pack(70, 80, 90, 63)
+            ]
+        );
     }
 
     #[test]

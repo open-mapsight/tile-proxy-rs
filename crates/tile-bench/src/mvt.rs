@@ -121,7 +121,13 @@ pub struct Layer {
 
 impl Layer {
     pub fn new(name: &str) -> Self {
-        Layer { name: name.into(), keys: vec![], values: vec![], features: vec![], next_id: 1 }
+        Layer {
+            name: name.into(),
+            keys: vec![],
+            values: vec![],
+            features: vec![],
+            next_id: 1,
+        }
     }
 
     fn index(list: &mut Vec<String>, s: &str) -> u32 {
@@ -191,11 +197,18 @@ impl TileFrame {
     fn new(z: u32, x: u32, y: u32) -> Self {
         let scale = synth::zoom_scale(z);
         let span = 256.0 * scale;
-        TileFrame { x0: x as f64 * span - CX, y0: y as f64 * span - CY, span }
+        TileFrame {
+            x0: x as f64 * span - CX,
+            y0: y as f64 * span - CY,
+            span,
+        }
     }
     fn map(&self, dx: f64, dy: f64) -> (i32, i32) {
         let k = EXTENT as f64 / self.span;
-        (((dx - self.x0) * k).round() as i32, ((dy - self.y0) * k).round() as i32)
+        (
+            ((dx - self.x0) * k).round() as i32,
+            ((dy - self.y0) * k).round() as i32,
+        )
     }
     fn intersects(&self, pts: &[(f64, f64)]) -> bool {
         let pad = BUFFER / EXTENT as f64 * self.span;
@@ -206,7 +219,10 @@ impl TileFrame {
             c = c.max(px);
             d = d.max(py);
         }
-        !(c < self.x0 - pad || a > self.x0 + self.span + pad || d < self.y0 - pad || b > self.y0 + self.span + pad)
+        !(c < self.x0 - pad
+            || a > self.x0 + self.span + pad
+            || d < self.y0 - pad
+            || b > self.y0 + self.span + pad)
     }
     fn contains(&self, px: f64, py: f64) -> bool {
         px >= self.x0 && px < self.x0 + self.span && py >= self.y0 && py < self.y0 + self.span
@@ -232,14 +248,21 @@ fn pairs(p: &[[f64; 2]]) -> Vec<(f64, f64)> {
 /// Building footprints from the same hashed street lattice the raster renderer uses.
 fn buildings(frame: &TileFrame, layer: &mut Layer) {
     for inner in [true, false] {
-        let (sp, a, b, c, seed) = if inner { (110.0, 4.0, 3.0, 5.0, 7) } else { (180.0, 12.0, 5.0, 13.0, 3) };
+        let (sp, a, b, c, seed) = if inner {
+            (110.0, 4.0, 3.0, 5.0, 7)
+        } else {
+            (180.0, 12.0, 5.0, 13.0, 3)
+        };
         let corners = [
             (frame.x0, frame.y0),
             (frame.x0 + frame.span, frame.y0),
             (frame.x0, frame.y0 + frame.span),
             (frame.x0 + frame.span, frame.y0 + frame.span),
         ];
-        let uv: Vec<(f64, f64)> = corners.iter().map(|&(dx, dy)| ((a * dx + b * dy) / c, (-b * dx + a * dy) / c)).collect();
+        let uv: Vec<(f64, f64)> = corners
+            .iter()
+            .map(|&(dx, dy)| ((a * dx + b * dy) / c, (-b * dx + a * dy) / c))
+            .collect();
         let umin = uv.iter().map(|p| p.0).fold(f64::MAX, f64::min);
         let umax = uv.iter().map(|p| p.0).fold(f64::MIN, f64::max);
         let vmin = uv.iter().map(|p| p.1).fold(f64::MAX, f64::min);
@@ -249,7 +272,9 @@ fn buildings(frame: &TileFrame, layer: &mut Layer) {
             for iv in (vmin / sp).floor() as i32..=(vmax / sp).floor() as i32 {
                 let (cu, cv) = ((iu as f64 + 0.5) * sp, (iv as f64 + 0.5) * sp);
                 let (wx, wy) = to_world(cu, cv);
-                if !frame.contains(wx, wy) || (synth::ring_radius(wx, wy, 1150.0, 950.0, -60.0) < 1.0) != inner {
+                if !frame.contains(wx, wy)
+                    || (synth::ring_radius(wx, wy, 1150.0, 950.0, -60.0) < 1.0) != inner
+                {
                     continue;
                 }
                 let h = synth::hash3(iu, iv, seed);
@@ -260,18 +285,37 @@ fn buildings(frame: &TileFrame, layer: &mut Layer) {
                 let half = sp / 2.0;
                 let mut boxes = vec![(m, sp - m, m, sp - m)];
                 if (h >> 8) & 1 == 1 {
-                    boxes = boxes.into_iter().flat_map(|(x0, x1, y0, y1)| [(x0, half - 4.0, y0, y1), (half + 4.0, x1, y0, y1)]).collect();
+                    boxes = boxes
+                        .into_iter()
+                        .flat_map(|(x0, x1, y0, y1)| {
+                            [(x0, half - 4.0, y0, y1), (half + 4.0, x1, y0, y1)]
+                        })
+                        .collect();
                 }
                 if (h >> 9) & 1 == 1 {
-                    boxes = boxes.into_iter().flat_map(|(x0, x1, y0, y1)| [(x0, x1, y0, half - 4.0), (x0, x1, half + 4.0, y1)]).collect();
+                    boxes = boxes
+                        .into_iter()
+                        .flat_map(|(x0, x1, y0, y1)| {
+                            [(x0, x1, y0, half - 4.0), (x0, x1, half + 4.0, y1)]
+                        })
+                        .collect();
                 }
                 for (bi, (x0, x1, y0, y1)) in boxes.into_iter().enumerate() {
                     let (bu, bv) = (iu as f64 * sp, iv as f64 * sp);
-                    let ring: Vec<(f64, f64)> =
-                        [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].iter().map(|&(p, q)| to_world(bu + p, bv + q)).collect();
+                    let ring: Vec<(f64, f64)> = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+                        .iter()
+                        .map(|&(p, q)| to_world(bu + p, bv + q))
+                        .collect();
                     if let Some(g) = geom_polygon(&frame.mapped(&ring)) {
                         let levels = (2 + (h >> 12) % 4 + bi as u32).to_string();
-                        layer.add(3, g, &[("class", if inner { "historic" } else { "residential" }), ("levels", &levels)]);
+                        layer.add(
+                            3,
+                            g,
+                            &[
+                                ("class", if inner { "historic" } else { "residential" }),
+                                ("levels", &levels),
+                            ],
+                        );
                     }
                 }
             }
@@ -296,9 +340,22 @@ pub fn vector_tile(z: u32, x: u32, y: u32) -> Vec<u8> {
         }
     };
 
-    line(&mut water, &pairs(&OKER), &[("class", "river"), ("name", "Oker")]);
-    line(&mut water, &ellipse(1150.0, 950.0, 0.0, -60.0, 72), &[("class", "canal"), ("name", "Okerumflut")]);
-    let park_names = ["Buergerpark", "Prinz-Albrecht-Park", "Inselwall", "Westpark"];
+    line(
+        &mut water,
+        &pairs(&OKER),
+        &[("class", "river"), ("name", "Oker")],
+    );
+    line(
+        &mut water,
+        &ellipse(1150.0, 950.0, 0.0, -60.0, 72),
+        &[("class", "canal"), ("name", "Okerumflut")],
+    );
+    let park_names = [
+        "Buergerpark",
+        "Prinz-Albrecht-Park",
+        "Inselwall",
+        "Westpark",
+    ];
     for (i, p) in PARKS.iter().enumerate() {
         let ring = ellipse(p[2], p[3], p[0], p[1], 40);
         if frame.intersects(&ring) {
@@ -308,19 +365,49 @@ pub fn vector_tile(z: u32, x: u32, y: u32) -> Vec<u8> {
         }
     }
     buildings(&frame, &mut building);
-    line(&mut transport, &pairs(&BYPASS), &[("class", "motorway"), ("ref", "A 391")]);
-    line(&mut transport, &pairs(&RAILWAY), &[("class", "rail"), ("name", "Bahnstrecke Hannover-Braunschweig")]);
-    line(&mut transport, &ellipse(1330.0, 1120.0, 0.0, -40.0, 96), &[("class", "primary"), ("name", "Wallring")]);
+    line(
+        &mut transport,
+        &pairs(&BYPASS),
+        &[("class", "motorway"), ("ref", "A 391")],
+    );
+    line(
+        &mut transport,
+        &pairs(&RAILWAY),
+        &[
+            ("class", "rail"),
+            ("name", "Bahnstrecke Hannover-Braunschweig"),
+        ],
+    );
+    line(
+        &mut transport,
+        &ellipse(1330.0, 1120.0, 0.0, -40.0, 96),
+        &[("class", "primary"), ("name", "Wallring")],
+    );
     for (i, r) in RADIALS.iter().enumerate() {
         let mag = (r[0] * r[0] + r[1] * r[1]).sqrt();
         let (ux, uy) = (r[0] / mag, r[1] / mag);
-        let pts: Vec<(f64, f64)> = (0..=8).map(|k| (ux * (1000.0 + 1000.0 * k as f64), uy * (1000.0 + 1000.0 * k as f64))).collect();
+        let pts: Vec<(f64, f64)> = (0..=8)
+            .map(|k| {
+                (
+                    ux * (1000.0 + 1000.0 * k as f64),
+                    uy * (1000.0 + 1000.0 * k as f64),
+                )
+            })
+            .collect();
         let name = format!("Radial {}", i + 1);
-        line(&mut transport, &pts, &[("class", "primary"), ("name", &name)]);
+        line(
+            &mut transport,
+            &pts,
+            &[("class", "primary"), ("name", &name)],
+        );
     }
     for (name, ax, ay, _, _) in LABELS.iter() {
         if frame.contains(*ax, *ay) {
-            place.add(1, geom_point(frame.map(*ax, *ay)), &[("class", "label"), ("name", name)]);
+            place.add(
+                1,
+                geom_point(frame.map(*ax, *ay)),
+                &[("class", "label"), ("name", name)],
+            );
         }
     }
 
@@ -339,11 +426,17 @@ mod tests {
 
     #[test]
     fn zigzag_and_commands_follow_the_spec() {
-        assert_eq!([zigzag(0), zigzag(-1), zigzag(1), zigzag(-2), zigzag(2)], [0, 1, 2, 3, 4]);
+        assert_eq!(
+            [zigzag(0), zigzag(-1), zigzag(1), zigzag(-2), zigzag(2)],
+            [0, 1, 2, 3, 4]
+        );
         // spec example: point (25, 17)
         assert_eq!(geom_point((25, 17)), vec![9, 50, 34]);
         // spec example: linestring (2,2) (2,10) (10,10)
-        assert_eq!(geom_line(&[(2, 2), (2, 10), (10, 10)]).unwrap(), vec![9, 4, 4, 18, 0, 16, 16, 0]);
+        assert_eq!(
+            geom_line(&[(2, 2), (2, 10), (10, 10)]).unwrap(),
+            vec![9, 4, 4, 18, 0, 16, 16, 0]
+        );
         // exterior ring is emitted clockwise (positive area in y-down screen space)
         let g = geom_polygon(&[(3, 6), (8, 12), (20, 34), (3, 6)]).unwrap();
         assert_eq!(g, vec![9, 6, 12, 18, 10, 12, 24, 44, 15]);
@@ -355,7 +448,11 @@ mod tests {
         let a = vector_tile(14, x, y);
         assert_eq!(a, vector_tile(14, x, y));
         assert!(tile_proxy_rs::mime::looks_like_protobuf(&a));
-        assert!(a.len() > 1000, "center tile has buildings/streets ({} bytes)", a.len());
+        assert!(
+            a.len() > 1000,
+            "center tile has buildings/streets ({} bytes)",
+            a.len()
+        );
         let s = String::from_utf8_lossy(&a);
         for layer in ["building", "transportation", "water", "place"] {
             assert!(s.contains(layer), "{layer}");

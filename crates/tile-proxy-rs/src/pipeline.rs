@@ -90,7 +90,11 @@ pub fn write_cache_file(path: &str, data: &[u8]) -> ProxyResult<()> {
     if let Some(dir) = p.parent() {
         crate::lock::mkdirp(dir).map_err(|e| ProxyError::runtime(e.to_string()))?;
     }
-    let tmp = format!("{path}.tmp-{}-{}", std::process::id(), TMP_COUNTER.fetch_add(1, Ordering::Relaxed));
+    let tmp = format!(
+        "{path}.tmp-{}-{}",
+        std::process::id(),
+        TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
     let fail = || ProxyError::runtime(format!("Could not write to file \"{path}\""));
     std::fs::write(&tmp, data).map_err(|_| fail())?;
     std::fs::rename(&tmp, path).map_err(|_| {
@@ -194,7 +198,9 @@ fn opt_int(v: Option<&Value>) -> Option<i64> {
 fn assert_image_mime(mime: Option<&str>) -> ProxyResult<()> {
     match mime {
         Some(m) if mime::is_supported_image(m) => Ok(()),
-        Some(m) => Err(ProxyError::runtime(format!("Unsupported image mime type: \"{m}\""))),
+        Some(m) => Err(ProxyError::runtime(format!(
+            "Unsupported image mime type: \"{m}\""
+        ))),
         None => Err(ProxyError::runtime("Unsupported image mime type: \"\"")),
     }
 }
@@ -202,7 +208,9 @@ fn assert_image_mime(mime: Option<&str>) -> ProxyResult<()> {
 fn decode_for_ops(res: &mut TileResult) -> ProxyResult<GdImage> {
     let mime = res.mime_type.clone();
     assert_image_mime(mime.as_deref())?;
-    let data = res.get_data().ok_or_else(|| ProxyError::runtime("No image data"))?;
+    let data = res
+        .get_data()
+        .ok_or_else(|| ProxyError::runtime("No image data"))?;
     if !crate::raster::png::is_png(data) {
         return Err(ProxyError::runtime(format!(
             "tile-proxy-rs decodes PNG input only (declared {})",
@@ -213,15 +221,23 @@ fn decode_for_ops(res: &mut TileResult) -> ProxyResult<GdImage> {
 }
 
 /// `Processor::filterOpsByPrefix()`
-pub fn filter_ops_by_prefix(ops: &[&Value], prefix: Option<&str>) -> ProxyResult<Vec<Map<String, Value>>> {
+pub fn filter_ops_by_prefix(
+    ops: &[&Value],
+    prefix: Option<&str>,
+) -> ProxyResult<Vec<Map<String, Value>>> {
     let mut out = Vec::new();
     for op in ops {
         let mut cfg = match op {
             Value::Object(m) => m.clone(),
-            _ => return Err(ProxyError::runtime("Operation configuration must be an object")),
+            _ => {
+                return Err(ProxyError::runtime(
+                    "Operation configuration must be an object",
+                ))
+            }
         };
         if let Some(prefixes) = cfg.get("prefixes").filter(|v| !v.is_null()) {
-            let list = php::array_values(prefixes).ok_or_else(|| ProxyError::runtime("`prefixes` must be an array"))?;
+            let list = php::array_values(prefixes)
+                .ok_or_else(|| ProxyError::runtime("`prefixes` must be an array"))?;
             let Some(prefix) = prefix else { continue };
             if list.iter().any(|p| !p.is_string()) {
                 return Err(ProxyError::runtime("`prefixes` entries must be strings"));
@@ -259,7 +275,8 @@ pub fn run_pipeline(
     // Handlers are constructed last → first, before the source runs.
     for cfg in ops.iter().skip(1).rev() {
         let name = op_name(cfg)?;
-        let known = PHP_OPS.contains(&name.as_str()) || (ctx.allow_rust_ops && is_rust_extension(&name));
+        let known =
+            PHP_OPS.contains(&name.as_str()) || (ctx.allow_rust_ops && is_rust_extension(&name));
         if !known {
             return Err(ProxyError::runtime(format!("No op handler for `{name}`")));
         }
@@ -267,7 +284,9 @@ pub fn run_pipeline(
     let first = &ops[0];
     let name = match first.get("cacheServerName") {
         None | Some(Value::Null) => {
-            return Err(ProxyError::runtime("Missing `cacheServerName` in operation configuration"))
+            return Err(ProxyError::runtime(
+                "Missing `cacheServerName` in operation configuration",
+            ))
         }
         Some(v) => php::to_string(v),
     };
@@ -291,8 +310,16 @@ pub fn run_pipeline(
 }
 
 /// `SrcOp::__invoke()`
-fn src_op(cfg: &Map<String, Value>, res: &mut TileResult, meta: &mut Metadata, ctx: &mut RunCtx) -> ProxyResult<()> {
-    res.mime_type = cfg.get("mimeType").filter(|v| !v.is_null()).map(php::to_string);
+fn src_op(
+    cfg: &Map<String, Value>,
+    res: &mut TileResult,
+    meta: &mut Metadata,
+    ctx: &mut RunCtx,
+) -> ProxyResult<()> {
+    res.mime_type = cfg
+        .get("mimeType")
+        .filter(|v| !v.is_null())
+        .map(php::to_string);
     res.cache_browser_ttl = opt_int(cfg.get("cacheBrowserTtl"));
     let now = ctx.now;
 
@@ -306,11 +333,14 @@ fn src_op(cfg: &Map<String, Value>, res: &mut TileResult, meta: &mut Metadata, c
         if let Some(t) = res.scope.get_int(meta, "last5xx") {
             let ttl = opt_int(cfg.get("cacheServer5xxTtl")).unwrap_or(300);
             if now - ttl < t {
-                res.cache_browser_ttl = Some(opt_int(cfg.get("cacheBrowserTtlFail")).unwrap_or(300));
+                res.cache_browser_ttl =
+                    Some(opt_int(cfg.get("cacheBrowserTtlFail")).unwrap_or(300));
                 break 'check false;
             }
         }
-        let Some(mtime) = res.get_cache_mtime() else { break 'check true };
+        let Some(mtime) = res.get_cache_mtime() else {
+            break 'check true;
+        };
         let age = now - mtime;
         match opt_int(cfg.get("cacheServerTtl")) {
             Some(ttl) => ttl < age,
@@ -346,10 +376,13 @@ fn src_op(cfg: &Map<String, Value>, res: &mut TileResult, meta: &mut Metadata, c
             }
         } else {
             match fetched.status_code {
-                Some(code) if (400..=499).contains(&code) => res.scope.set_int(meta, "last4xx", now),
+                Some(code) if (400..=499).contains(&code) => {
+                    res.scope.set_int(meta, "last4xx", now)
+                }
                 Some(code) if (500..=599).contains(&code) => {
                     res.scope.set_int(meta, "last5xx", now);
-                    res.cache_browser_ttl = Some(opt_int(cfg.get("cacheBrowserTtlFail")).unwrap_or(300));
+                    res.cache_browser_ttl =
+                        Some(opt_int(cfg.get("cacheBrowserTtlFail")).unwrap_or(300));
                 }
                 _ => {}
             }
@@ -393,7 +426,10 @@ fn pseudo_random(n: usize) -> usize {
     STATE.with(|s| {
         let mut x = s.get();
         if x == 0 {
-            x = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
+            x = (std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(1)
                 ^ (std::process::id() as u64) << 32)
                 | 1;
         }
@@ -405,7 +441,12 @@ fn pseudo_random(n: usize) -> usize {
     })
 }
 
-fn run_op(cfg: &Map<String, Value>, res: &mut TileResult, meta: &mut Metadata, ctx: &mut RunCtx) -> ProxyResult<()> {
+fn run_op(
+    cfg: &Map<String, Value>,
+    res: &mut TileResult,
+    meta: &mut Metadata,
+    ctx: &mut RunCtx,
+) -> ProxyResult<()> {
     let name = op_name(cfg)?;
     let mut cfg = cfg.clone();
     cfg.remove("op");
@@ -419,7 +460,9 @@ fn run_op(cfg: &Map<String, Value>, res: &mut TileResult, meta: &mut Metadata, c
                     _ => return Err(ProxyError::runtime("encode requires `mimeType`")),
                 };
                 if !mime::is_supported_image(&target) {
-                    return Err(ProxyError::runtime(format!("Unsupported image mime type: \"{target}\"")));
+                    return Err(ProxyError::runtime(format!(
+                        "Unsupported image mime type: \"{target}\""
+                    )));
                 }
                 if target != "image/png" {
                     return Err(ProxyError::runtime(format!(
@@ -457,7 +500,12 @@ fn run_op(cfg: &Map<String, Value>, res: &mut TileResult, meta: &mut Metadata, c
 }
 
 /// `MergeOp::__invoke()`
-fn merge_op(cfg: &Map<String, Value>, res: &mut TileResult, meta: &mut Metadata, ctx: &mut RunCtx) -> ProxyResult<()> {
+fn merge_op(
+    cfg: &Map<String, Value>,
+    res: &mut TileResult,
+    meta: &mut Metadata,
+    ctx: &mut RunCtx,
+) -> ProxyResult<()> {
     res.checkpoint_cache(ctx)?;
     assert_image_mime(res.mime_type.as_deref())?;
     let empty = Value::Array(vec![]);
@@ -470,7 +518,10 @@ fn merge_op(cfg: &Map<String, Value>, res: &mut TileResult, meta: &mut Metadata,
     sub.checkpoint_cache(ctx)?;
     assert_image_mime(sub.mime_type.as_deref())?;
 
-    if (!res.is_from_cache() || !sub.is_from_cache()) && res.get_data().is_some() && sub.get_data().is_some() {
+    if (!res.is_from_cache() || !sub.is_from_cache())
+        && res.get_data().is_some()
+        && sub.get_data().is_some()
+    {
         if ctx.read_only {
             return Err(ProxyError::NeedsLock);
         }
@@ -478,7 +529,9 @@ fn merge_op(cfg: &Map<String, Value>, res: &mut TileResult, meta: &mut Metadata,
         let sub_img = decode_for_ops(&mut sub)?;
         copy_blend(&mut img, &sub_img);
         if res.mime_type.as_deref() != Some("image/png") {
-            return Err(ProxyError::runtime("tile-proxy-rs re-encodes merged tiles as image/png only"));
+            return Err(ProxyError::runtime(
+                "tile-proxy-rs re-encodes merged tiles as image/png only",
+            ));
         }
         res.set_data(img.to_png());
     }
@@ -497,15 +550,24 @@ mod tests {
 
     #[test]
     fn prefix_filtering_matches_php() {
-        let ops = [json!({"cacheServerName": "a"}), json!({"op": "colorKey", "prefixes": ["ink"]})];
+        let ops = [
+            json!({"cacheServerName": "a"}),
+            json!({"op": "colorKey", "prefixes": ["ink"]}),
+        ];
         let refs: Vec<&Value> = ops.iter().collect();
         assert_eq!(filter_ops_by_prefix(&refs, None).unwrap().len(), 1);
-        assert_eq!(filter_ops_by_prefix(&refs, Some("default")).unwrap().len(), 1);
+        assert_eq!(
+            filter_ops_by_prefix(&refs, Some("default")).unwrap().len(),
+            1
+        );
         let with = filter_ops_by_prefix(&refs, Some("ink")).unwrap();
         assert_eq!(with.len(), 2);
         assert!(!with[1].contains_key("prefixes"));
         let bad = [json!({"op": "x", "prefixes": "ink"})];
         let refs: Vec<&Value> = bad.iter().collect();
-        assert_eq!(filter_ops_by_prefix(&refs, Some("ink")).unwrap_err(), ProxyError::runtime("`prefixes` must be an array"));
+        assert_eq!(
+            filter_ops_by_prefix(&refs, Some("ink")).unwrap_err(),
+            ProxyError::runtime("`prefixes` must be an array")
+        );
     }
 }

@@ -15,7 +15,10 @@ pub struct Resp {
 
 impl Resp {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -38,7 +41,13 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 impl HttpConn {
     /// `addr` is `host:port`.
     pub fn new(addr: &str) -> Self {
-        HttpConn { addr: addr.to_string(), host: addr.to_string(), stream: None, buf: Vec::with_capacity(64 * 1024), connects: 0 }
+        HttpConn {
+            addr: addr.to_string(),
+            host: addr.to_string(),
+            stream: None,
+            buf: Vec::with_capacity(64 * 1024),
+            connects: 0,
+        }
     }
 
     fn connect(&mut self) -> io::Result<()> {
@@ -56,8 +65,16 @@ impl HttpConn {
         self.request("GET", target, headers)
     }
 
-    pub fn request(&mut self, method: &str, target: &str, headers: &[(&str, &str)]) -> io::Result<Resp> {
-        let mut req = format!("{method} {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: tile-bench/0.1\r\n", self.host);
+    pub fn request(
+        &mut self,
+        method: &str,
+        target: &str,
+        headers: &[(&str, &str)],
+    ) -> io::Result<Resp> {
+        let mut req = format!(
+            "{method} {target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: tile-bench/0.1\r\n",
+            self.host
+        );
         for (k, v) in headers {
             req.push_str(k);
             req.push_str(": ");
@@ -103,32 +120,55 @@ impl HttpConn {
                 break p;
             }
             if self.fill()? == 0 {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "connection closed before response"));
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "connection closed before response",
+                ));
             }
         };
-        let head = std::str::from_utf8(&self.buf[..head_end]).map_err(|_| bad("non-UTF-8 header"))?;
+        let head =
+            std::str::from_utf8(&self.buf[..head_end]).map_err(|_| bad("non-UTF-8 header"))?;
         let mut lines = head.split("\r\n");
         let status_line = lines.next().unwrap_or("");
-        let status: u16 = status_line.split(' ').nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| bad(format!("bad status line {status_line:?}")))?;
+        let status: u16 = status_line
+            .split(' ')
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| bad(format!("bad status line {status_line:?}")))?;
         let headers: Vec<(String, String)> = lines
             .filter_map(|l| l.split_once(':'))
             .map(|(a, b)| (a.trim().to_string(), b.trim().to_string()))
             .collect();
-        let hv = |n: &str| headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(n)).map(|(_, v)| v.to_ascii_lowercase());
-        let close = hv("connection").map(|v| v.contains("close")).unwrap_or(false) || status_line.starts_with("HTTP/1.0");
+        let hv = |n: &str| {
+            headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(n))
+                .map(|(_, v)| v.to_ascii_lowercase())
+        };
+        let close = hv("connection")
+            .map(|v| v.contains("close"))
+            .unwrap_or(false)
+            || status_line.starts_with("HTTP/1.0");
         let start = head_end + 4;
-        let no_body = method == "HEAD" || status == 304 || status == 204 || (100..200).contains(&status);
+        let no_body =
+            method == "HEAD" || status == 304 || status == 204 || (100..200).contains(&status);
         let body = if no_body {
             self.buf.drain(..start);
             Vec::new()
-        } else if hv("transfer-encoding").map(|v| v.contains("chunked")).unwrap_or(false) {
+        } else if hv("transfer-encoding")
+            .map(|v| v.contains("chunked"))
+            .unwrap_or(false)
+        {
             self.buf.drain(..start);
             self.read_chunked()?
         } else if let Some(len) = hv("content-length") {
             let len: usize = len.parse().map_err(|_| bad("bad content-length"))?;
             while self.buf.len() < start + len {
                 if self.fill()? == 0 {
-                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "truncated body"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "truncated body",
+                    ));
                 }
             }
             let body = self.buf[start..start + len].to_vec();
@@ -144,7 +184,11 @@ impl HttpConn {
         if close {
             self.stream = None;
         }
-        Ok(Resp { status, headers, body })
+        Ok(Resp {
+            status,
+            headers,
+            body,
+        })
     }
 
     fn read_line(&mut self) -> io::Result<String> {
@@ -155,7 +199,10 @@ impl HttpConn {
                 return Ok(line);
             }
             if self.fill()? == 0 {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "truncated chunk"));
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "truncated chunk",
+                ));
             }
         }
     }
@@ -164,14 +211,18 @@ impl HttpConn {
         let mut body = Vec::new();
         loop {
             let line = self.read_line()?;
-            let size = usize::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16).map_err(|_| bad("bad chunk size"))?;
+            let size = usize::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16)
+                .map_err(|_| bad("bad chunk size"))?;
             if size == 0 {
                 while !self.read_line()?.is_empty() {}
                 return Ok(body);
             }
             while self.buf.len() < size + 2 {
                 if self.fill()? == 0 {
-                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "truncated chunk"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "truncated chunk",
+                    ));
                 }
             }
             body.extend_from_slice(&self.buf[..size]);
@@ -183,13 +234,18 @@ impl HttpConn {
 fn is_retryable(e: &io::Error) -> bool {
     matches!(
         e.kind(),
-        io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionAborted
+        io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::ConnectionAborted
     )
 }
 
 /// Split `http://host:port[/base]` into (`host:port`, base path without trailing slash).
 pub fn parse_base_url(url: &str) -> Result<(String, String), String> {
-    let rest = url.strip_prefix("http://").ok_or_else(|| format!("only http:// targets are supported: {url}"))?;
+    let rest = url
+        .strip_prefix("http://")
+        .ok_or_else(|| format!("only http:// targets are supported: {url}"))?;
     let (hostport, path) = match rest.find('/') {
         Some(i) => (&rest[..i], rest[i..].trim_end_matches('/')),
         None => (rest, ""),
@@ -233,7 +289,10 @@ mod tests {
         ]);
         let mut c = HttpConn::new(&addr);
         let r = c.get("/a", &[]).unwrap();
-        assert_eq!((r.status, r.body.as_slice(), r.header("content-type")), (200, &b"hello"[..], Some("image/png")));
+        assert_eq!(
+            (r.status, r.body.as_slice(), r.header("content-type")),
+            (200, &b"hello"[..], Some("image/png"))
+        );
         assert_eq!(c.get("/b", &[]).unwrap().body, b"abcde");
         let r = c.get("/c", &[("If-Modified-Since", "x")]).unwrap();
         assert_eq!((r.status, r.body.len()), (304, 0));
@@ -244,8 +303,14 @@ mod tests {
 
     #[test]
     fn base_url_parsing() {
-        assert_eq!(parse_base_url("http://127.0.0.1:8080").unwrap(), ("127.0.0.1:8080".into(), "".into()));
-        assert_eq!(parse_base_url("http://127.0.0.1:8080/proxy/").unwrap(), ("127.0.0.1:8080".into(), "/proxy".into()));
+        assert_eq!(
+            parse_base_url("http://127.0.0.1:8080").unwrap(),
+            ("127.0.0.1:8080".into(), "".into())
+        );
+        assert_eq!(
+            parse_base_url("http://127.0.0.1:8080/proxy/").unwrap(),
+            ("127.0.0.1:8080".into(), "/proxy".into())
+        );
         assert!(parse_base_url("https://x:1").is_err());
         assert!(parse_base_url("http://x").is_err());
     }

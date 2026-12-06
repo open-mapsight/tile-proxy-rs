@@ -55,7 +55,11 @@ struct MockUpstream {
 }
 
 fn start_mock_upstream(state: Arc<MockState>) -> MockUpstream {
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let app = Router::new()
         .route("/tiles/{z}/{x}/{y}", get(mock_tile))
         .route("/wms", get(mock_wms))
@@ -65,12 +69,18 @@ fn start_mock_upstream(state: Arc<MockState>) -> MockUpstream {
         .route("/redir-loop", get(mock_redir_loop))
         .route("/slow", get(mock_slow))
         .with_state(state.clone());
-    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
     rt.spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    MockUpstream { port, state, _rt: rt }
+    MockUpstream {
+        port,
+        state,
+        _rt: rt,
+    }
 }
 
 async fn mock_tile(State(st): State<Arc<MockState>>, req: Request) -> Response {
@@ -112,7 +122,10 @@ async fn mock_wms(State(st): State<Arc<MockState>>, req: Request) -> Response {
         })
         .collect();
     *st.last_query.lock().unwrap() = params.clone();
-    let ct = params.get("FORMAT").cloned().unwrap_or_else(|| "image/png".into());
+    let ct = params
+        .get("FORMAT")
+        .cloned()
+        .unwrap_or_else(|| "image/png".into());
     (StatusCode::OK, [(header::CONTENT_TYPE, ct)], st.png.clone()).into_response()
 }
 
@@ -121,11 +134,19 @@ async fn mock_redir_ok() -> Response {
 }
 
 async fn mock_redir_file() -> Response {
-    (StatusCode::FOUND, [(header::LOCATION, "file:///etc/passwd")]).into_response()
+    (
+        StatusCode::FOUND,
+        [(header::LOCATION, "file:///etc/passwd")],
+    )
+        .into_response()
 }
 
 async fn mock_redir_metadata() -> Response {
-    (StatusCode::FOUND, [(header::LOCATION, "http://169.254.169.254/latest/meta-data/")]).into_response()
+    (
+        StatusCode::FOUND,
+        [(header::LOCATION, "http://169.254.169.254/latest/meta-data/")],
+    )
+        .into_response()
 }
 
 async fn mock_redir_loop() -> Response {
@@ -135,10 +156,19 @@ async fn mock_redir_loop() -> Response {
 async fn mock_slow(State(st): State<Arc<MockState>>) -> Response {
     st.hits.fetch_add(1, Ordering::SeqCst);
     tokio::time::sleep(Duration::from_secs(2)).await;
-    (StatusCode::OK, [(header::CONTENT_TYPE, "image/png")], st.png.clone()).into_response()
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "image/png")],
+        st.png.clone(),
+    )
+        .into_response()
 }
 
-fn http_get(port: u16, target: &str, extra: &[(&str, &str)]) -> (u16, Vec<(String, String)>, Vec<u8>) {
+fn http_get(
+    port: u16,
+    target: &str,
+    extra: &[(&str, &str)],
+) -> (u16, Vec<(String, String)>, Vec<u8>) {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     let mut req = format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n");
     for (k, v) in extra {
@@ -148,11 +178,24 @@ fn http_get(port: u16, target: &str, extra: &[(&str, &str)]) -> (u16, Vec<(Strin
     s.write_all(req.as_bytes()).unwrap();
     let mut raw = Vec::new();
     s.read_to_end(&mut raw).unwrap();
-    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").expect("header end");
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("header end");
     let head = String::from_utf8_lossy(&raw[..split]).into_owned();
     let mut lines = head.split("\r\n");
-    let status: u16 = lines.next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
-    let headers = lines.filter_map(|l| l.split_once(": ")).map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    let status: u16 = lines
+        .next()
+        .unwrap()
+        .split(' ')
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let headers = lines
+        .filter_map(|l| l.split_once(": "))
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
     (status, headers, raw[split + 4..].to_vec())
 }
 
@@ -191,12 +234,25 @@ fn http_tile_cold_miss_populates_php_cache_and_warm_hit_skips_upstream() {
 
     // Verify forwarded headers
     let hdrs = up.state.last_headers.lock().unwrap().clone();
-    assert!(hdrs.iter().any(|(k, v)| k == "accept" && v == "image/png"), "{hdrs:?}");
-    assert!(hdrs.iter().any(|(k, v)| k == "user-agent" && v == "tile-proxy-rs-test"), "{hdrs:?}");
-    assert!(hdrs.iter().any(|(k, v)| k == "x-custom" && v == "mapsight"), "{hdrs:?}");
+    assert!(
+        hdrs.iter().any(|(k, v)| k == "accept" && v == "image/png"),
+        "{hdrs:?}"
+    );
+    assert!(
+        hdrs.iter()
+            .any(|(k, v)| k == "user-agent" && v == "tile-proxy-rs-test"),
+        "{hdrs:?}"
+    );
+    assert!(
+        hdrs.iter().any(|(k, v)| k == "x-custom" && v == "mapsight"),
+        "{hdrs:?}"
+    );
 
     // Verify exact PHP cache layout on disk
-    assert_eq!(std::fs::read(d.path("cache/14/8670/5392-osm-0")).unwrap(), png);
+    assert_eq!(
+        std::fs::read(d.path("cache/14/8670/5392-osm-0")).unwrap(),
+        png
+    );
     assert!(d.path("cache/14/8670/5392-.metadata").is_file());
 
     // Warm hit must not touch upstream
@@ -231,7 +287,9 @@ fn http_wms_111_and_130_end_to_end_fetch_and_cache() {
     );
 
     let svc = TileService::new(cfg_111, LockMode::Locked);
-    let r = svc.handle(&q("z=18&x=131072&y=131072"), None, now()).unwrap();
+    let r = svc
+        .handle(&q("z=18&x=131072&y=131072"), None, now())
+        .unwrap();
     assert_eq!(r.body.as_deref(), Some(png.as_slice()));
     assert_eq!(up.state.hits.load(Ordering::SeqCst), 1);
     {
@@ -239,7 +297,10 @@ fn http_wms_111_and_130_end_to_end_fetch_and_cache() {
         assert_eq!(qmap.get("SERVICE").map(String::as_str), Some("WMS"));
         assert_eq!(qmap.get("REQUEST").map(String::as_str), Some("GetMap"));
         assert_eq!(qmap.get("VERSION").map(String::as_str), Some("1.1.1"));
-        assert_eq!(qmap.get("LAYERS").map(String::as_str), Some("Luftbild_2024"));
+        assert_eq!(
+            qmap.get("LAYERS").map(String::as_str),
+            Some("Luftbild_2024")
+        );
         assert_eq!(qmap.get("FORMAT").map(String::as_str), Some("image/png"));
         assert_eq!(qmap.get("SRS").map(String::as_str), Some("EPSG:3857"));
         assert_eq!(qmap.get("TRANSPARENT").map(String::as_str), Some("true"));
@@ -251,7 +312,9 @@ fn http_wms_111_and_130_end_to_end_fetch_and_cache() {
     }
 
     // Warm hit skips upstream
-    let r2 = svc.handle(&q("z=18&x=131072&y=131072"), None, now()).unwrap();
+    let r2 = svc
+        .handle(&q("z=18&x=131072&y=131072"), None, now())
+        .unwrap();
     assert_eq!(r2.body.as_deref(), Some(png.as_slice()));
     assert_eq!(up.state.hits.load(Ordering::SeqCst), 1);
 
@@ -276,7 +339,9 @@ fn http_wms_111_and_130_end_to_end_fetch_and_cache() {
         json!({"upstreamHttp": {"allowLoopback": true}}),
     );
     let svc130 = TileService::new(cfg_130, LockMode::Locked);
-    let r130 = svc130.handle(&q("z=18&x=131072&y=131072"), None, now()).unwrap();
+    let r130 = svc130
+        .handle(&q("z=18&x=131072&y=131072"), None, now())
+        .unwrap();
     assert_eq!(r130.body.as_deref(), Some(png.as_slice()));
     let qmap = up.state.last_query.lock().unwrap();
     let [min_lon, min_lat, max_lon, max_lat] = xyz::bbox4326(18, 131072, 131072).unwrap();
@@ -318,7 +383,11 @@ fn concurrent_http_cold_misses_fetch_upstream_once() {
             json!({}),
         );
 
-        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .unwrap();
         let app = Arc::new(App::new(
             cfg,
             ServerOptions {
@@ -327,7 +396,9 @@ fn concurrent_http_cold_misses_fetch_upstream_once() {
                 ..Default::default()
             },
         ));
-        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let listener = rt
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
         let port = listener.local_addr().unwrap().port();
         rt.spawn(async move {
             axum::serve(listener, router(app)).await.unwrap();
@@ -340,7 +411,8 @@ fn concurrent_http_cold_misses_fetch_upstream_once() {
                 let expected = png.clone();
                 std::thread::spawn(move || {
                     b.wait();
-                    let (status, _, body) = http_get(port, "/tile-proxy.php?z=14&x=8670&y=5392", &[]);
+                    let (status, _, body) =
+                        http_get(port, "/tile-proxy.php?z=14&x=8670&y=5392", &[]);
                     assert_eq!(status, 200);
                     assert_eq!(body, expected);
                 })
@@ -391,7 +463,11 @@ fn http_4xx_5xx_cooldowns_and_content_type_mismatch() {
     assert!(meta_text.contains("|osm|last4xx"), "{meta_text}");
     let r2 = svc.handle(&q("z=10&x=1&y=1"), None, t + 10).unwrap();
     assert!(r2.is_not_found());
-    assert_eq!(up.state.hits.load(Ordering::SeqCst), 1, "4xx cooldown must skip upstream");
+    assert_eq!(
+        up.state.hits.load(Ordering::SeqCst),
+        1,
+        "4xx cooldown must skip upstream"
+    );
 
     // 2. Seed a stale cached tile, then upstream 503 → serves stale copy + fail TTL + last5xx cooldown
     std::fs::create_dir_all(d.path("cache/10/1")).unwrap();
@@ -405,14 +481,21 @@ fn http_4xx_5xx_cooldowns_and_content_type_mismatch() {
     let r5_again = svc.handle(&q("z=10&x=1&y=2"), None, t + 10).unwrap();
     assert_eq!(r5_again.body.as_deref(), Some(png.as_slice()));
     assert_eq!(r5_again.cache_browser_ttl, Some(120));
-    assert_eq!(up.state.hits.load(Ordering::SeqCst), 2, "5xx cooldown must skip upstream");
+    assert_eq!(
+        up.state.hits.load(Ordering::SeqCst),
+        2,
+        "5xx cooldown must skip upstream"
+    );
 
     // 3. HTTP 200 with wrong Content-Type (text/html) → rejected, not cached
     up.state.status_override.store(200, Ordering::SeqCst);
     *up.state.content_type_override.lock().unwrap() = Some("text/html; charset=utf-8".into());
     let r_ct = svc.handle(&q("z=10&x=1&y=3"), None, t).unwrap();
     assert!(r_ct.is_not_found());
-    assert!(!d.path("cache/10/1/3-osm-0").exists(), "mismatched Content-Type must not poison cache");
+    assert!(
+        !d.path("cache/10/1/3-osm-0").exists(),
+        "mismatched Content-Type must not poison cache"
+    );
 }
 
 #[test]
@@ -427,7 +510,10 @@ fn ssrf_blocks_loopback_by_default_and_validates_redirects_and_timeouts() {
     assert_eq!(up.state.hits.load(Ordering::SeqCst), 0);
 
     // With allow_loopback: true, safe redirect works
-    let loopback_cfg = UpstreamHttpConfig { allow_loopback: true, ..Default::default() };
+    let loopback_cfg = UpstreamHttpConfig {
+        allow_loopback: true,
+        ..Default::default()
+    };
     let opts = FetchOptions {
         http: loopback_cfg.clone(),
         expected_content_type: Some("image/png"),
@@ -438,26 +524,38 @@ fn ssrf_blocks_loopback_by_default_and_validates_redirects_and_timeouts() {
     assert_eq!(ok.body.as_deref(), Some(png.as_slice()));
 
     // Redirect to file:// MUST be blocked
-    let redir_file = upstream::fetch_with_options(&format!("http://127.0.0.1:{}/redir-file", up.port), &opts);
+    let redir_file =
+        upstream::fetch_with_options(&format!("http://127.0.0.1:{}/redir-file", up.port), &opts);
     assert!(!redir_file.is_success());
     assert!(redir_file.transport_failed);
 
     // Redirect to cloud metadata 169.254.169.254 MUST be blocked even when allow_loopback is true
-    let redir_meta = upstream::fetch_with_options(&format!("http://127.0.0.1:{}/redir-metadata", up.port), &opts);
+    let redir_meta = upstream::fetch_with_options(
+        &format!("http://127.0.0.1:{}/redir-metadata", up.port),
+        &opts,
+    );
     assert!(!redir_meta.is_success());
     assert!(redir_meta.transport_failed);
 
     // Redirect loop terminates cleanly
-    let redir_loop = upstream::fetch_with_options(&format!("http://127.0.0.1:{}/redir-loop", up.port), &opts);
+    let redir_loop =
+        upstream::fetch_with_options(&format!("http://127.0.0.1:{}/redir-loop", up.port), &opts);
     assert!(!redir_loop.is_success());
-    assert!(redir_loop.error.as_deref().unwrap_or("").contains("too many redirects"));
+    assert!(redir_loop
+        .error
+        .as_deref()
+        .unwrap_or("")
+        .contains("too many redirects"));
 
     // allow_redirects: false does not follow 302
     let mut no_redir = loopback_cfg.clone();
     no_redir.allow_redirects = false;
     let nr = upstream::fetch_with_options(
         &format!("http://127.0.0.1:{}/redir-ok", up.port),
-        &FetchOptions { http: no_redir, ..Default::default() },
+        &FetchOptions {
+            http: no_redir,
+            ..Default::default()
+        },
     );
     assert_eq!(nr.status_code, Some(302));
 
@@ -467,9 +565,16 @@ fn ssrf_blocks_loopback_by_default_and_validates_redirects_and_timeouts() {
     let t0 = Instant::now();
     let timed_out = upstream::fetch_with_options(
         &format!("http://127.0.0.1:{}/slow", up.port),
-        &FetchOptions { http: short_timeout, ..Default::default() },
+        &FetchOptions {
+            http: short_timeout,
+            ..Default::default()
+        },
     );
     assert!(!timed_out.is_success());
     assert!(timed_out.transport_failed);
-    assert!(t0.elapsed() < Duration::from_secs(1), "timeout took {:?}", t0.elapsed());
+    assert!(
+        t0.elapsed() < Duration::from_secs(1),
+        "timeout took {:?}",
+        t0.elapsed()
+    );
 }

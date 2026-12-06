@@ -42,8 +42,12 @@ pub struct ProxyConfig {
 
 impl ProxyConfig {
     pub fn from_file(path: &Path) -> Result<Self, ConfigError> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| ConfigError(format!("Could not read config file \"{}\": {e}", path.display())))?;
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            ConfigError(format!(
+                "Could not read config file \"{}\": {e}",
+                path.display()
+            ))
+        })?;
         Self::from_jsonc(&text)
     }
 
@@ -63,7 +67,9 @@ impl ProxyConfig {
             Some(v) => php::to_float(v),
         };
         if !cache_lock_timeout.is_finite() || cache_lock_timeout < 0.0 {
-            return Err(ConfigError("Lock timeout must be finite and non-negative".into()));
+            return Err(ConfigError(
+                "Lock timeout must be finite and non-negative".into(),
+            ));
         }
 
         let yolo_on_lock_timeout = matches!(root.get("yoloOnLockTimeout"), Some(Value::Bool(true)));
@@ -75,9 +81,13 @@ impl ProxyConfig {
         };
 
         let allowed_prefixes = match root.get("allowedPrefixes") {
-            Some(v) if php::is_php_array(v) => {
-                Some(php::array_values(v).unwrap_or_default().into_iter().cloned().collect())
-            }
+            Some(v) if php::is_php_array(v) => Some(
+                php::array_values(v)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .cloned()
+                    .collect(),
+            ),
             _ => None,
         };
 
@@ -126,11 +136,21 @@ impl ProxyConfig {
         }
         for p in candidates {
             if !is_safe_segment(&p) {
-                return Err(ConfigError(format!("Prefix \"{p}\" is not a safe cache directory name")));
+                return Err(ConfigError(format!(
+                    "Prefix \"{p}\" is not a safe cache directory name"
+                )));
             }
         }
-        if self.has_ops() && self.cache_server_path.as_deref().map(str::is_empty).unwrap_or(true) {
-            return Err(ConfigError("Raster `ops` are configured but `cacheServerPath` is missing".into()));
+        if self.has_ops()
+            && self
+                .cache_server_path
+                .as_deref()
+                .map(str::is_empty)
+                .unwrap_or(true)
+        {
+            return Err(ConfigError(
+                "Raster `ops` are configured but `cacheServerPath` is missing".into(),
+            ));
         }
         Ok(())
     }
@@ -154,7 +174,9 @@ impl ProxyConfig {
     }
 
     pub fn ops(&self) -> Vec<&Value> {
-        self.get("ops").and_then(php::array_values).unwrap_or_default()
+        self.get("ops")
+            .and_then(php::array_values)
+            .unwrap_or_default()
     }
 
     pub fn upstream_http(&self) -> Option<&Value> {
@@ -206,7 +228,10 @@ mod tests {
     #[test]
     fn parses_readme_combined_config() {
         let cfg = ProxyConfig::from_jsonc(README_COMBINED).unwrap();
-        assert_eq!(cfg.cache_server_path.as_deref(), Some("/var/cache/mapsight-tile-proxy"));
+        assert_eq!(
+            cfg.cache_server_path.as_deref(),
+            Some("/var/cache/mapsight-tile-proxy")
+        );
         assert_eq!(cfg.cache_lock_timeout, DEFAULT_CACHE_LOCK_TIMEOUT);
         assert!(cfg.log_errors);
         assert!(cfg.has_ops() && cfg.has_styles());
@@ -226,7 +251,10 @@ mod tests {
     fn rejects_traversal_prefixes() {
         assert!(ProxyConfig::from_jsonc(r#"{"defaultPrefix": "../evil"}"#).is_err());
         assert!(ProxyConfig::from_jsonc(r#"{"allowedPrefixes": ["ok", "a/b"]}"#).is_err());
-        assert!(ProxyConfig::from_jsonc(r#"{"allowedPrefixes": ["ok", "style-a"], "defaultPrefix": "ok"}"#).is_ok());
+        assert!(ProxyConfig::from_jsonc(
+            r#"{"allowedPrefixes": ["ok", "style-a"], "defaultPrefix": "ok"}"#
+        )
+        .is_ok());
     }
 
     #[test]

@@ -34,7 +34,9 @@ impl ProxyError {
 impl fmt::Display for ProxyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ProxyError::User(m) | ProxyError::Runtime(m) | ProxyError::NotImplemented(m) => f.write_str(m),
+            ProxyError::User(m) | ProxyError::Runtime(m) | ProxyError::NotImplemented(m) => {
+                f.write_str(m)
+            }
             ProxyError::NeedsLock => f.write_str("lock-free fast path needs the per-tile lock"),
         }
     }

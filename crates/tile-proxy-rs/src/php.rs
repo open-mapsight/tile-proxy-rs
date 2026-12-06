@@ -50,7 +50,9 @@ pub fn str_to_int(s: &str) -> i64 {
             return f.trunc().clamp(i64::MIN as f64, i64::MAX as f64) as i64;
         }
     }
-    t[..end].parse::<i64>().unwrap_or(if bytes[0] == b'-' { i64::MIN } else { i64::MAX })
+    t[..end]
+        .parse::<i64>()
+        .unwrap_or(if bytes[0] == b'-' { i64::MIN } else { i64::MAX })
 }
 
 fn scan_float_end(t: &str) -> usize {
@@ -285,7 +287,11 @@ pub fn base64url_encode(data: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::new();
     for chunk in data.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
         out.push(A[(n >> 18) as usize & 63] as char);
         out.push(A[(n >> 12) as usize & 63] as char);
@@ -317,7 +323,11 @@ pub fn strtotime(s: &str) -> Option<i64> {
         return rest.parse::<i64>().ok();
     }
     if let Ok(t) = httpdate::parse_http_date(s) {
-        return Some(t.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
+        return Some(
+            t.duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0),
+        );
     }
     parse_iso8601_utc(s)
 }
@@ -328,10 +338,22 @@ fn parse_iso8601_utc(s: &str) -> Option<i64> {
         return None;
     }
     let num = |r: std::ops::Range<usize>| -> Option<i64> { s.get(r)?.parse::<i64>().ok() };
-    if b[4] != b'-' || b[7] != b'-' || !(b[10] == b'T' || b[10] == b' ') || b[13] != b':' || b[16] != b':' {
+    if b[4] != b'-'
+        || b[7] != b'-'
+        || !(b[10] == b'T' || b[10] == b' ')
+        || b[13] != b':'
+        || b[16] != b':'
+    {
         return None;
     }
-    let (y, mo, d, h, mi, se) = (num(0..4)?, num(5..7)?, num(8..10)?, num(11..13)?, num(14..16)?, num(17..19)?);
+    let (y, mo, d, h, mi, se) = (
+        num(0..4)?,
+        num(5..7)?,
+        num(8..10)?,
+        num(11..13)?,
+        num(14..16)?,
+        num(17..19)?,
+    );
     let tail = &s[19..];
     if !(tail.is_empty() || tail == "Z" || tail == "+00:00" || tail == " GMT" || tail == " UTC") {
         return None;
@@ -374,7 +396,9 @@ pub fn parse_url(url: &str) -> ParsedUrl {
         let cand = &rest[..i];
         let valid = !cand.is_empty()
             && cand.as_bytes()[0].is_ascii_alphabetic()
-            && cand.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'-' || c == b'.');
+            && cand
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'-' || c == b'.');
         if valid {
             p.scheme = Some(cand.to_string());
             rest = &rest[i + 1..];
@@ -383,10 +407,17 @@ pub fn parse_url(url: &str) -> ParsedUrl {
     if let Some(after) = rest.strip_prefix("//") {
         let end = after.find(['/', '?']).unwrap_or(after.len());
         let authority = &after[..end];
-        let hostport = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+        let hostport = authority
+            .rsplit_once('@')
+            .map(|(_, h)| h)
+            .unwrap_or(authority);
         if let Some((h, port)) = hostport.rsplit_once(':') {
             if !h.is_empty() || !port.is_empty() {
-                p.host = if h.is_empty() { None } else { Some(h.to_string()) };
+                p.host = if h.is_empty() {
+                    None
+                } else {
+                    Some(h.to_string())
+                };
                 p.port = port.parse().ok();
             }
         } else if !hostport.is_empty() {
@@ -526,7 +557,10 @@ mod tests {
         assert_eq!(query_get(&q, "x"), Some("9"));
         assert_eq!(query_get(&q, "a_b"), Some("1"));
         assert_eq!(query_get(&q, "flag"), Some(""));
-        assert_eq!(base64url_decode(&base64url_encode(b"file:///srv/x?y=1")).unwrap(), b"file:///srv/x?y=1");
+        assert_eq!(
+            base64url_decode(&base64url_encode(b"file:///srv/x?y=1")).unwrap(),
+            b"file:///srv/x?y=1"
+        );
         assert!(base64url_decode("ab$c").is_none());
     }
 
@@ -551,7 +585,10 @@ mod tests {
     fn dates() {
         assert_eq!(gmdate_http(1793577600), "Mon, 02 Nov 2026 00:00:00 GMT");
         assert_eq!(strtotime("Mon, 02 Nov 2026 00:00:00 GMT"), Some(1793577600));
-        assert_eq!(strtotime("Monday, 02-Nov-26 00:00:00 GMT"), Some(1793577600));
+        assert_eq!(
+            strtotime("Monday, 02-Nov-26 00:00:00 GMT"),
+            Some(1793577600)
+        );
         assert_eq!(strtotime("2026-11-02T00:00:00Z"), Some(1793577600));
         assert_eq!(strtotime("@1793577600"), Some(1793577600));
         assert_eq!(strtotime("not a date"), None);
@@ -560,7 +597,10 @@ mod tests {
     #[test]
     fn php_json_encode() {
         let v = json!({"|source|last4xx": 1793577600, "u": "a/b ä"});
-        assert_eq!(json_encode(&v), "{\"|source|last4xx\":1793577600,\"u\":\"a\\/b \\u00e4\"}");
+        assert_eq!(
+            json_encode(&v),
+            "{\"|source|last4xx\":1793577600,\"u\":\"a\\/b \\u00e4\"}"
+        );
         assert_eq!(json_encode(&json!({})), "[]");
     }
 }

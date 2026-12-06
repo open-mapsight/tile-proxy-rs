@@ -51,11 +51,30 @@ pub const OKER: [[f64; 2]; 11] = [
     [-500.0, -5600.0],
 ];
 
-pub const BYPASS: [[f64; 2]; 5] = [[-3700.0, -7000.0], [-3900.0, -2500.0], [-3850.0, 0.0], [-3600.0, 3000.0], [-3200.0, 7000.0]];
+pub const BYPASS: [[f64; 2]; 5] = [
+    [-3700.0, -7000.0],
+    [-3900.0, -2500.0],
+    [-3850.0, 0.0],
+    [-3600.0, 3000.0],
+    [-3200.0, 7000.0],
+];
 
-pub const RAILWAY: [[f64; 2]; 5] = [[-2600.0, 4600.0], [-600.0, 2600.0], [700.0, 2050.0], [2400.0, 1500.0], [5200.0, 1300.0]];
+pub const RAILWAY: [[f64; 2]; 5] = [
+    [-2600.0, 4600.0],
+    [-600.0, 2600.0],
+    [700.0, 2050.0],
+    [2400.0, 1500.0],
+    [5200.0, 1300.0],
+];
 
-pub const RADIALS: [[f64; 2]; 6] = [[3.0, -4.0], [5.0, 1.0], [1.0, 5.0], [-4.0, 3.0], [-5.0, -1.0], [-1.0, -5.0]];
+pub const RADIALS: [[f64; 2]; 6] = [
+    [3.0, -4.0],
+    [5.0, 1.0],
+    [1.0, 5.0],
+    [-4.0, 3.0],
+    [-5.0, -1.0],
+    [-1.0, -5.0],
+];
 
 /// 5x7 bitmap font, rows top→bottom, bit 4 = leftmost column.
 const FONT: [(char, [u8; 7]); 27] = [
@@ -182,7 +201,10 @@ pub fn sample(dx: f64, dy: f64, pw: f64) -> [f64; 3] {
     let (u, v) = if inner {
         ((4.0 * dx + 3.0 * dy) / 5.0, (-3.0 * dx + 4.0 * dy) / 5.0)
     } else {
-        ((12.0 * dx + 5.0 * dy) / 13.0, (-5.0 * dx + 12.0 * dy) / 13.0)
+        (
+            (12.0 * dx + 5.0 * dy) / 13.0,
+            (-5.0 * dx + 12.0 * dy) / 13.0,
+        )
     };
     let iu = (u / sp).floor();
     let iv = (v / sp).floor();
@@ -321,7 +343,13 @@ fn place_labels(z: u32, scale: f64) -> Vec<PlacedLabel> {
             let w = chars.len() as i64 * 6 * k - k;
             let gx = ((CX + ax) / scale).floor() as i64;
             let gy = ((CY + ay) / scale).floor() as i64;
-            PlacedLabel { chars, x0: gx - w / 2, y0: gy - (7 * k) / 2, w, k }
+            PlacedLabel {
+                chars,
+                x0: gx - w / 2,
+                y0: gy - (7 * k) / 2,
+                w,
+                k,
+            }
         })
         .collect()
 }
@@ -334,7 +362,10 @@ pub fn render_tile(z: u32, x: u32, y: u32) -> GdImage {
         .filter(|l| {
             let tx0 = x as i64 * TILE as i64 - 1;
             let ty0 = y as i64 * TILE as i64 - 1;
-            l.x0 < tx0 + TILE as i64 + 2 && l.x0 + l.w > tx0 && l.y0 < ty0 + TILE as i64 + 2 && l.y0 + 7 * l.k > ty0
+            l.x0 < tx0 + TILE as i64 + 2
+                && l.x0 + l.w > tx0
+                && l.y0 < ty0 + TILE as i64 + 2
+                && l.y0 + 7 * l.k > ty0
         })
         .collect();
     let mut img = GdImage::new_filled(TILE, TILE, 0);
@@ -356,7 +387,9 @@ pub fn render_tile(z: u32, x: u32, y: u32) -> GdImage {
                     let mut halo = false;
                     'n: for ny in -1..=1 {
                         for nx in -1..=1 {
-                            if (nx != 0 || ny != 0) && labels.iter().any(|l| l.ink(gx + nx, gy + ny)) {
+                            if (nx != 0 || ny != 0)
+                                && labels.iter().any(|l| l.ink(gx + nx, gy + ny))
+                            {
                                 halo = true;
                                 break 'n;
                             }
@@ -376,7 +409,10 @@ pub fn render_tile(z: u32, x: u32, y: u32) -> GdImage {
 /// The tile containing the Burgplatz at zoom `z`.
 pub fn center_tile(z: u32) -> (u32, u32) {
     let s = zoom_scale(z);
-    ((CX / s / TILE as f64).floor() as u32, (CY / s / TILE as f64).floor() as u32)
+    (
+        (CX / s / TILE as f64).floor() as u32,
+        (CY / s / TILE as f64).floor() as u32,
+    )
 }
 
 #[cfg(test)]
@@ -414,13 +450,21 @@ mod tests {
         let (x, y) = center_tile(15);
         let a = render_tile(15, x, y);
         let b = render_tile(15, x, y);
-        assert_eq!(sha256::hex_digest(&a.to_rgba8()), sha256::hex_digest(&b.to_rgba8()));
+        assert_eq!(
+            sha256::hex_digest(&a.to_rgba8()),
+            sha256::hex_digest(&b.to_rgba8())
+        );
         assert!(a.px.iter().all(|&p| alpha(p) == 0));
-        let has = |img: &GdImage, rgb: [u32; 3]| img.px.iter().any(|&p| [red(p), green(p), blue(p)] == rgb);
+        let has = |img: &GdImage, rgb: [u32; 3]| {
+            img.px.iter().any(|&p| [red(p), green(p), blue(p)] == rgb)
+        };
         assert!(has(&a, [255, 255, 255]), "white minor streets");
         assert!(has(&a, [208, 208, 208]), "#d0d0d0 casings");
         let (x14, y14) = center_tile(14);
-        assert!(has(&render_tile(14, x14, y14), [51, 51, 51]), "dark label ink");
+        assert!(
+            has(&render_tile(14, x14, y14), [51, 51, 51]),
+            "dark label ink"
+        );
         let (x13, y13) = center_tile(13);
         let wide = render_tile(13, x13, y13);
         assert!(has(&wide, [255, 248, 189]), "#fff8bd primary roads");

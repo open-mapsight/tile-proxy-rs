@@ -70,9 +70,16 @@ pub fn is_mapbox_asset_request(cfg: &ProxyConfig, request_path: &str) -> bool {
         return false;
     }
     match route_path(cfg, request_path) {
-        Some(r) => ["styles/", "tilejson/", "tiles/", "sprites/", "glyphs/", "fonts/"]
-            .iter()
-            .any(|p| r.starts_with(p)),
+        Some(r) => [
+            "styles/",
+            "tilejson/",
+            "tiles/",
+            "sprites/",
+            "glyphs/",
+            "fonts/",
+        ]
+        .iter()
+        .any(|p| r.starts_with(p)),
         None => false,
     }
 }
@@ -80,14 +87,24 @@ pub fn is_mapbox_asset_request(cfg: &ProxyConfig, request_path: &str) -> bool {
 fn style_cfg<'a>(cfg: &'a ProxyConfig, style: &str) -> ProxyResult<&'a Map<String, Value>> {
     match cfg.get("styles").and_then(|s| s.get(style)) {
         Some(Value::Object(m)) if !m.is_empty() => Ok(m),
-        _ => Err(ProxyError::user(format!("Style \"{style}\" is not configured"))),
+        _ => Err(ProxyError::user(format!(
+            "Style \"{style}\" is not configured"
+        ))),
     }
 }
 
 fn cache_ttl(style_cfg: &Map<String, Value>, ty: &str) -> i64 {
-    match style_cfg.get("cacheTtls").and_then(|t| t.get(ty)).filter(|v| !v.is_null()) {
+    match style_cfg
+        .get("cacheTtls")
+        .and_then(|t| t.get(ty))
+        .filter(|v| !v.is_null())
+    {
         Some(v) => php::to_int(v),
-        None => DEFAULT_CACHE_TTLS.iter().find(|(k, _)| *k == ty).map(|(_, v)| *v).unwrap_or(0),
+        None => DEFAULT_CACHE_TTLS
+            .iter()
+            .find(|(k, _)| *k == ty)
+            .map(|(_, v)| *v)
+            .unwrap_or(0),
     }
 }
 
@@ -118,7 +135,10 @@ pub fn assert_allowed_upstream_url(style_cfg: &Map<String, Value>, url: &str) ->
         return assert_allowed_path_prefix(style_cfg, &path);
     }
     let host = parts.host.ok_or_else(not_allowed)?;
-    let hosts = style_cfg.get("allowedHosts").and_then(php::array_values).unwrap_or_default();
+    let hosts = style_cfg
+        .get("allowedHosts")
+        .and_then(php::array_values)
+        .unwrap_or_default();
     if !hosts.iter().any(|h| h.as_str() == Some(host.as_str())) {
         return Err(not_allowed());
     }
@@ -126,8 +146,14 @@ pub fn assert_allowed_upstream_url(style_cfg: &Map<String, Value>, url: &str) ->
 }
 
 fn assert_allowed_path_prefix(style_cfg: &Map<String, Value>, path: &str) -> ProxyResult<()> {
-    let prefixes = style_cfg.get("allowedPathPrefixes").and_then(php::array_values).unwrap_or_default();
-    if prefixes.iter().any(|p| p.as_str().map(|p| path.starts_with(p)).unwrap_or(false)) {
+    let prefixes = style_cfg
+        .get("allowedPathPrefixes")
+        .and_then(php::array_values)
+        .unwrap_or_default();
+    if prefixes
+        .iter()
+        .any(|p| p.as_str().map(|p| path.starts_with(p)).unwrap_or(false))
+    {
         Ok(())
     } else {
         Err(not_allowed())
@@ -166,7 +192,11 @@ pub fn resolve_url(url: &str, base_url: &str) -> ProxyResult<String> {
         return Ok(url.to_string());
     }
     let base = parse_url(base_url);
-    let scheme = base.scheme.clone().filter(|s| !s.is_empty()).ok_or_else(not_allowed)?;
+    let scheme = base
+        .scheme
+        .clone()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(not_allowed)?;
     let up = parse_url(url);
     let url_path = up.path.unwrap_or_default();
     let base_path = base.path.clone().unwrap_or_else(|| "/".into());
@@ -180,7 +210,10 @@ pub fn resolve_url(url: &str, base_url: &str) -> ProxyResult<String> {
     if scheme == "file" {
         return Ok(format!("file://{path}{query}"));
     }
-    let host = base.host.filter(|h| !h.is_empty()).ok_or_else(not_allowed)?;
+    let host = base
+        .host
+        .filter(|h| !h.is_empty())
+        .ok_or_else(not_allowed)?;
     let mut authority = format!("{scheme}://{host}");
     if let Some(port) = base.port.filter(|p| *p != 0) {
         authority.push_str(&format!(":{port}"));
@@ -188,7 +221,12 @@ pub fn resolve_url(url: &str, base_url: &str) -> ProxyResult<String> {
     Ok(format!("{authority}{path}{query}"))
 }
 
-pub fn cache_file_path(cfg: &ProxyConfig, style: &str, ty: &str, upstream_url: &str) -> ProxyResult<String> {
+pub fn cache_file_path(
+    cfg: &ProxyConfig,
+    style: &str,
+    ty: &str,
+    upstream_url: &str,
+) -> ProxyResult<String> {
     let root = cfg
         .cache_server_path
         .as_deref()
@@ -209,12 +247,20 @@ fn expected_content_type_for(resource_type: &str, upstream_url: &str) -> Option<
         "tile" | "glyph" => Some("application/x-protobuf"),
         "font-css" => Some("text/css"),
         "font" => Some("font/woff2"),
-        "sprite" => Some(if upstream_url.ends_with(".png") { "image/png" } else { "application/json" }),
+        "sprite" => Some(if upstream_url.ends_with(".png") {
+            "image/png"
+        } else {
+            "application/json"
+        }),
         _ => None,
     }
 }
 
-fn alternate_content_types_for(cfg: &ProxyConfig, style_cfg: &Map<String, Value>, resource_type: &str) -> Vec<String> {
+fn alternate_content_types_for(
+    cfg: &ProxyConfig,
+    style_cfg: &Map<String, Value>,
+    resource_type: &str,
+) -> Vec<String> {
     let lax = style_cfg
         .get("laxContentTypes")
         .filter(|v| !v.is_null())
@@ -243,7 +289,15 @@ pub fn fetch_with_cache(
     upstream_url: &str,
     now: i64,
 ) -> ProxyResult<(Vec<u8>, Option<i64>)> {
-    fetch_with_cache_opts(cfg, style, style_cfg, ty, upstream_url, now, MapboxOptions::default())
+    fetch_with_cache_opts(
+        cfg,
+        style,
+        style_cfg,
+        ty,
+        upstream_url,
+        now,
+        MapboxOptions::default(),
+    )
 }
 
 pub fn fetch_with_cache_opts(
@@ -269,7 +323,9 @@ pub fn fetch_with_cache_opts(
     }
 
     // Coordinate concurrent cold misses on the same asset without disk litter.
-    let _guard = cache_stripe(&path).lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = cache_stripe(&path)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     if let Some(mtime) = file_mtime(&path) {
         if now - mtime <= ttl {
             if let Ok(bytes) = std::fs::read(&path) {
@@ -309,7 +365,11 @@ pub fn fetch_with_cache_opts(
 fn decode_json(bytes: &[u8]) -> ProxyResult<Map<String, Value>> {
     match serde_json::from_slice::<Value>(bytes) {
         Ok(Value::Object(m)) => Ok(m),
-        Ok(Value::Array(a)) => Ok(a.into_iter().enumerate().map(|(i, v)| (i.to_string(), v)).collect()),
+        Ok(Value::Array(a)) => Ok(a
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| (i.to_string(), v))
+            .collect()),
         Ok(_) => Err(ProxyError::user("Upstream JSON response must be an object")),
         Err(e) => Err(ProxyError::runtime(format!("Syntax error: {e}"))),
     }
@@ -318,7 +378,9 @@ fn decode_json(bytes: &[u8]) -> ProxyResult<Map<String, Value>> {
 fn upstream_style_url(style_cfg: &Map<String, Value>, style: &str) -> ProxyResult<String> {
     match style_cfg.get("upstreamStyleUrl") {
         Some(Value::String(s)) if !s.is_empty() => Ok(s.clone()),
-        _ => Err(ProxyError::runtime(format!("Missing upstreamStyleUrl for style \"{style}\""))),
+        _ => Err(ProxyError::runtime(format!(
+            "Missing upstreamStyleUrl for style \"{style}\""
+        ))),
     }
 }
 
@@ -335,7 +397,11 @@ fn load_upstream_style(
 }
 
 fn public_url(cfg: &ProxyConfig, route: &str) -> String {
-    format!("{}/{}", cfg.map_asset_base_path, route.trim_start_matches('/'))
+    format!(
+        "{}/{}",
+        cfg.map_asset_base_path,
+        route.trim_start_matches('/')
+    )
 }
 
 fn restrict_advertised_bounds(
@@ -412,7 +478,10 @@ fn rewrite_style(
     // Always replace upstream metadata, including when no fallback faces are configured.
     let webfonts_tpl = public_url(
         cfg,
-        &format!("fonts/{}/{{font-family}}/{{fontweight}}{{-fontstyle}}.css", rawurlencode(style_name)),
+        &format!(
+            "fonts/{}/{{font-family}}/{{fontweight}}{{-fontstyle}}.css",
+            rawurlencode(style_name)
+        ),
     );
     {
         let meta = style
@@ -436,22 +505,44 @@ fn rewrite_style(
                 continue;
             };
 
-            if let Some(Value::String(url)) = source.get("url").filter(|v| !php::is_empty(Some(v))).cloned() {
+            if let Some(Value::String(url)) = source
+                .get("url")
+                .filter(|v| !php::is_empty(Some(v)))
+                .cloned()
+            {
                 let resolved = resolve_url(&url, &style_url)?;
                 assert_allowed_upstream_url(scfg, &resolved)?;
                 source.insert(
                     "url".into(),
                     Value::String(public_url(
                         cfg,
-                        &format!("tilejson/{}/{}.json", rawurlencode(style_name), rawurlencode(&source_name)),
+                        &format!(
+                            "tilejson/{}/{}.json",
+                            rawurlencode(style_name),
+                            rawurlencode(&source_name)
+                        ),
                     )),
                 );
             }
 
-            if let Some(tiles_val) = source.get("tiles").filter(|v| !php::is_empty(Some(v))).cloned() {
+            if let Some(tiles_val) = source
+                .get("tiles")
+                .filter(|v| !php::is_empty(Some(v)))
+                .cloned()
+            {
                 if let Some(tile_refs) = php::array_values(&tiles_val) {
-                    source = restrict_advertised_bounds(scfg, source, &format!("source \"{source_name}\""))?;
-                    let rewritten = rewrite_tile_templates(cfg, style_name, &source_name, &tile_refs, &style_url)?;
+                    source = restrict_advertised_bounds(
+                        scfg,
+                        source,
+                        &format!("source \"{source_name}\""),
+                    )?;
+                    let rewritten = rewrite_tile_templates(
+                        cfg,
+                        style_name,
+                        &source_name,
+                        &tile_refs,
+                        &style_url,
+                    )?;
                     source.insert("tiles".into(), Value::Array(rewritten));
                 }
             }
@@ -460,19 +551,31 @@ fn rewrite_style(
         }
     }
 
-    if let Some(Value::String(sprite)) = style.get("sprite").filter(|v| !php::is_empty(Some(v))).cloned() {
+    if let Some(Value::String(sprite)) = style
+        .get("sprite")
+        .filter(|v| !php::is_empty(Some(v)))
+        .cloned()
+    {
         let sprite_url = resolve_url(&sprite, &style_url)?;
         assert_allowed_upstream_url(scfg, &sprite_url)?;
         style.insert(
             "sprite".into(),
             Value::String(public_url(
                 cfg,
-                &format!("sprites/{}/{}", rawurlencode(style_name), base64url_encode(sprite_url.as_bytes())),
+                &format!(
+                    "sprites/{}/{}",
+                    rawurlencode(style_name),
+                    base64url_encode(sprite_url.as_bytes())
+                ),
             )),
         );
     }
 
-    if let Some(Value::String(glyphs)) = style.get("glyphs").filter(|v| !php::is_empty(Some(v))).cloned() {
+    if let Some(Value::String(glyphs)) = style
+        .get("glyphs")
+        .filter(|v| !php::is_empty(Some(v)))
+        .cloned()
+    {
         let glyph_url = resolve_url(&glyphs, &style_url)?;
         assert_allowed_upstream_url(scfg, &glyph_url)?;
         style.insert(
@@ -500,9 +603,14 @@ fn rewrite_tile_json(
 ) -> ProxyResult<Map<String, Value>> {
     let scfg = style_cfg(cfg, style_name)?;
     let mut tile_json = restrict_advertised_bounds(scfg, tile_json, "the upstream TileJSON")?;
-    if let Some(tiles_val) = tile_json.get("tiles").filter(|v| !php::is_empty(Some(v))).cloned() {
+    if let Some(tiles_val) = tile_json
+        .get("tiles")
+        .filter(|v| !php::is_empty(Some(v)))
+        .cloned()
+    {
         if let Some(tile_refs) = php::array_values(&tiles_val) {
-            let rewritten = rewrite_tile_templates(cfg, style_name, source_name, &tile_refs, tile_json_url)?;
+            let rewritten =
+                rewrite_tile_templates(cfg, style_name, source_name, &tile_refs, tile_json_url)?;
             tile_json.insert("tiles".into(), Value::Array(rewritten));
         }
     }
@@ -522,13 +630,21 @@ fn upstream_source(
     let (doc, _) = load_upstream_style(cfg, style, now, opts)?;
     let mut src = match doc.get("sources").and_then(|s| s.get(source)) {
         Some(Value::Object(m)) if !m.is_empty() => m.clone(),
-        _ => return Err(ProxyError::user(format!("Source \"{source}\" is not configured"))),
+        _ => {
+            return Err(ProxyError::user(format!(
+                "Source \"{source}\" is not configured"
+            )))
+        }
     };
     if let Some(Value::String(u)) = src.get("url").filter(|v| !php::is_empty(Some(v))).cloned() {
         let resolved = resolve_url(&u, &style_url)?;
         src.insert("url".into(), Value::String(resolved));
     }
-    if let Some(tiles_val) = src.get("tiles").filter(|v| !php::is_empty(Some(v))).cloned() {
+    if let Some(tiles_val) = src
+        .get("tiles")
+        .filter(|v| !php::is_empty(Some(v)))
+        .cloned()
+    {
         if let Some(tiles) = php::array_values(&tiles_val) {
             let resolved: Vec<Value> = tiles
                 .into_iter()
@@ -552,7 +668,11 @@ fn tile_template(
     opts: MapboxOptions,
 ) -> ProxyResult<String> {
     let src = upstream_source(cfg, style, source, now, opts)?;
-    if let Some(tiles) = src.get("tiles").filter(|v| !php::is_empty(Some(v))).and_then(php::array_values) {
+    if let Some(tiles) = src
+        .get("tiles")
+        .filter(|v| !php::is_empty(Some(v)))
+        .and_then(php::array_values)
+    {
         return match tiles.get(index) {
             Some(t) => Ok(php::to_string(t)),
             None => Err(ProxyError::user("Tile template index is not configured")),
@@ -562,13 +682,20 @@ fn tile_template(
         let scfg = style_cfg(cfg, style)?;
         let (bytes, _) = fetch_with_cache_opts(cfg, style, scfg, "tilejson", url, now, opts)?;
         let tj = decode_json(&bytes)?;
-        let tiles = tj.get("tiles").filter(|v| !php::is_empty(Some(v))).and_then(php::array_values);
+        let tiles = tj
+            .get("tiles")
+            .filter(|v| !php::is_empty(Some(v)))
+            .and_then(php::array_values);
         return match tiles.and_then(|t| t.get(index).map(|v| php::to_string(v))) {
             Some(t) => resolve_url(&t, url),
-            None => Err(ProxyError::user("TileJSON does not define the requested tile template")),
+            None => Err(ProxyError::user(
+                "TileJSON does not define the requested tile template",
+            )),
         };
     }
-    Err(ProxyError::user(format!("Source \"{source}\" does not define vector tiles")))
+    Err(ProxyError::user(format!(
+        "Source \"{source}\" does not define vector tiles"
+    )))
 }
 
 fn tile_bounds(style_cfg: &Map<String, Value>) -> ProxyResult<Option<[f64; 4]>> {
@@ -581,7 +708,12 @@ fn tile_bounds(style_cfg: &Map<String, Value>) -> ProxyResult<Option<[f64; 4]>> 
     for (i, v) in arr.iter().enumerate() {
         out[i] = match v {
             Value::Number(n) => n.as_f64().filter(|f| f.is_finite()).ok_or_else(invalid)?,
-            Value::String(s) => s.trim().parse::<f64>().ok().filter(|f| f.is_finite()).ok_or_else(invalid)?,
+            Value::String(s) => s
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|f| f.is_finite())
+                .ok_or_else(invalid)?,
             _ => return Err(invalid()),
         };
     }
@@ -604,7 +736,9 @@ fn assert_tile_allowed(style_cfg: &Map<String, Value>, z: i64, x: i64, y: i64) -
     if let Some(b) = tile_bounds(style_cfg)? {
         let [w, s, e, n] = xyz::bbox4326(z, x, y)?;
         if e <= b[0] || w >= b[2] || n <= b[1] || s >= b[3] {
-            return Err(ProxyError::user("Tile is outside the configured tileBounds"));
+            return Err(ProxyError::user(
+                "Tile is outside the configured tileBounds",
+            ));
         }
     }
     Ok(())
@@ -628,7 +762,9 @@ fn all_digits(s: &str) -> bool {
 }
 
 fn b64_segment(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn decode_b64_url(s: &str) -> ProxyResult<String> {
@@ -638,7 +774,11 @@ fn decode_b64_url(s: &str) -> ProxyResult<String> {
 }
 
 /// `MapboxStyleProxy::handleRequest()` with default options.
-pub fn handle_request(cfg: &ProxyConfig, request_path: &str, now: i64) -> ProxyResult<TileResponse> {
+pub fn handle_request(
+    cfg: &ProxyConfig,
+    request_path: &str,
+    now: i64,
+) -> ProxyResult<TileResponse> {
     handle_request_with_options(cfg, request_path, now, MapboxOptions::default())
 }
 
@@ -675,7 +815,12 @@ pub fn handle_request_with_options(
             let style = transforms::apply(style, scfg)?;
             let style = rewrite_style(cfg, &style_name, style)?;
             let body = php::json_encode_unescaped_slashes(&Value::Object(style)).into_bytes();
-            return Ok(response(body, mtime, "application/json", cache_ttl(scfg, "style")));
+            return Ok(response(
+                body,
+                mtime,
+                "application/json",
+                cache_ttl(scfg, "style"),
+            ));
         }
     }
 
@@ -694,14 +839,28 @@ pub fn handle_request_with_options(
                 }
             };
             let scfg = style_cfg(cfg, &style_name)?;
-            let (bytes, mtime) = fetch_with_cache_opts(cfg, &style_name, scfg, "tilejson", tile_json_url, now, opts)?;
+            let (bytes, mtime) = fetch_with_cache_opts(
+                cfg,
+                &style_name,
+                scfg,
+                "tilejson",
+                tile_json_url,
+                now,
+                opts,
+            )?;
             let mut tile_json = decode_json(&bytes)?;
             if let Some(Value::String(attr)) = source.get("attribution") {
                 tile_json.insert("attribution".into(), Value::String(attr.clone()));
             }
-            let tile_json = rewrite_tile_json(cfg, &style_name, &source_name, tile_json, tile_json_url)?;
+            let tile_json =
+                rewrite_tile_json(cfg, &style_name, &source_name, tile_json, tile_json_url)?;
             let body = php::json_encode_unescaped_slashes(&Value::Object(tile_json)).into_bytes();
-            return Ok(response(body, mtime, "application/json", cache_ttl(scfg, "tilejson")));
+            return Ok(response(
+                body,
+                mtime,
+                "application/json",
+                cache_ttl(scfg, "tilejson"),
+            ));
         }
     }
 
@@ -714,11 +873,25 @@ pub fn handle_request_with_options(
                 let index = segs[3].parse::<usize>().unwrap_or(usize::MAX);
                 let (z, x) = (segs[4], segs[5]);
                 let scfg = style_cfg(cfg, &style)?;
-                assert_tile_allowed(scfg, php::str_to_int(z), php::str_to_int(x), php::str_to_int(y))?;
+                assert_tile_allowed(
+                    scfg,
+                    php::str_to_int(z),
+                    php::str_to_int(x),
+                    php::str_to_int(y),
+                )?;
                 let template = tile_template(cfg, &style, &source, index, now, opts)?;
-                let url = template.replace("{z}", z).replace("{x}", x).replace("{y}", y);
-                let (bytes, mtime) = fetch_with_cache_opts(cfg, &style, scfg, "tile", &url, now, opts)?;
-                return Ok(response(bytes, mtime, "application/x-protobuf", cache_ttl(scfg, "tile")));
+                let url = template
+                    .replace("{z}", z)
+                    .replace("{x}", x)
+                    .replace("{y}", y);
+                let (bytes, mtime) =
+                    fetch_with_cache_opts(cfg, &style, scfg, "tile", &url, now, opts)?;
+                return Ok(response(
+                    bytes,
+                    mtime,
+                    "application/x-protobuf",
+                    cache_ttl(scfg, "tile"),
+                ));
             }
         }
     }
@@ -733,9 +906,20 @@ pub fn handle_request_with_options(
             let style = rawurldecode(segs[1]);
             let base_url = decode_b64_url(stem)?;
             let scfg = style_cfg(cfg, &style)?;
-            let (bytes, mtime) =
-                fetch_with_cache_opts(cfg, &style, scfg, "sprite", &format!("{base_url}.{ext}"), now, opts)?;
-            let mime = if ext == "png" { "image/png" } else { "application/json" };
+            let (bytes, mtime) = fetch_with_cache_opts(
+                cfg,
+                &style,
+                scfg,
+                "sprite",
+                &format!("{base_url}.{ext}"),
+                now,
+                opts,
+            )?;
+            let mime = if ext == "png" {
+                "image/png"
+            } else {
+                "application/json"
+            };
             return Ok(response(bytes, mtime, mime, cache_ttl(scfg, "sprite")));
         }
     }
@@ -751,45 +935,69 @@ pub fn handle_request_with_options(
             let range = rawurldecode(&last[..last.len() - 4]);
             let scfg = style_cfg(cfg, &style)?;
             let url = if template.starts_with("file://") {
-                template.replace("{fontstack}", &fontstack).replace("{range}", &range)
+                template
+                    .replace("{fontstack}", &fontstack)
+                    .replace("{range}", &range)
             } else {
                 template
                     .replace("{fontstack}", &rawurlencode(&fontstack))
                     .replace("{range}", &rawurlencode(&range))
             };
-            let (bytes, mtime) = fetch_with_cache_opts(cfg, &style, scfg, "glyph", &url, now, opts)?;
-            return Ok(response(bytes, mtime, "application/x-protobuf", cache_ttl(scfg, "glyph")));
+            let (bytes, mtime) =
+                fetch_with_cache_opts(cfg, &style, scfg, "glyph", &url, now, opts)?;
+            return Ok(response(
+                bytes,
+                mtime,
+                "application/x-protobuf",
+                cache_ttl(scfg, "glyph"),
+            ));
         }
     }
 
     // fonts/{style}/{family}/{weight}(-italic)?.css
     static FONT_CSS_RE: OnceLock<Regex> = OnceLock::new();
-    let font_css_re =
-        FONT_CSS_RE.get_or_init(|| Regex::new(r"^fonts/([^/]+)/([a-z0-9-]+)/([1-9]00)(-italic)?\.css\z").unwrap());
+    let font_css_re = FONT_CSS_RE.get_or_init(|| {
+        Regex::new(r"^fonts/([^/]+)/([a-z0-9-]+)/([1-9]00)(-italic)?\.css\z").unwrap()
+    });
     if let Some(caps) = font_css_re.captures(&route) {
         let style_name = rawurldecode(&caps[1]);
         let scfg = style_cfg(cfg, &style_name)?;
         let family = &caps[2];
-        let variant = format!("{}{}", &caps[3], caps.get(4).map(|m| m.as_str()).unwrap_or(""));
+        let variant = format!(
+            "{}{}",
+            &caps[3],
+            caps.get(4).map(|m| m.as_str()).unwrap_or("")
+        );
         let font = fonts::configuration(scfg, family, &variant)?;
         let (css, mtime) = if let Some(font) = font {
             let url = format!("{}/{}.css", fonts::base_url(family, &font), font.variant);
-            let (bytes, mtime) = fetch_with_cache_opts(cfg, &style_name, scfg, "font-css", &url, now, opts)?;
+            let (bytes, mtime) =
+                fetch_with_cache_opts(cfg, &style_name, scfg, "font-css", &url, now, opts)?;
             let raw_css = String::from_utf8_lossy(&bytes);
-            let pub_path = public_url(cfg, &format!("fonts/{}/{family}", rawurlencode(&style_name)));
+            let pub_path = public_url(
+                cfg,
+                &format!("fonts/{}/{family}", rawurlencode(&style_name)),
+            );
             let rewritten = fonts::rewrite_css(&raw_css, family, &variant, &font, &pub_path)?;
             (rewritten, mtime)
         } else {
             // Unknown faces deliberately fall back locally, never to the client's default CDN.
             (String::new(), None)
         };
-        return Ok(response(css.into_bytes(), mtime, "text/css", cache_ttl(scfg, "font-css")));
+        return Ok(response(
+            css.into_bytes(),
+            mtime,
+            "text/css",
+            cache_ttl(scfg, "font-css"),
+        ));
     }
 
     // fonts/{style}/{family}/{subset}-{weight}-(normal|italic).woff2
     static FONT_WOFF2_RE: OnceLock<Regex> = OnceLock::new();
-    let font_woff2_re = FONT_WOFF2_RE
-        .get_or_init(|| Regex::new(r"^fonts/([^/]+)/([a-z0-9-]+)/([a-z-]+)-([1-9]00)-(normal|italic)\.woff2\z").unwrap());
+    let font_woff2_re = FONT_WOFF2_RE.get_or_init(|| {
+        Regex::new(r"^fonts/([^/]+)/([a-z0-9-]+)/([a-z-]+)-([1-9]00)-(normal|italic)\.woff2\z")
+            .unwrap()
+    });
     if let Some(caps) = font_woff2_re.captures(&route) {
         let style_name = rawurldecode(&caps[1]);
         let scfg = style_cfg(cfg, &style_name)?;
@@ -810,13 +1018,23 @@ pub fn handle_request_with_options(
             return Err(ProxyError::user("Font face is not configured"));
         }
         let upstream_weight = &font.variant[..3.min(font.variant.len())];
-        let upstream_style = if font.variant.ends_with("-italic") { "italic" } else { "normal" };
+        let upstream_style = if font.variant.ends_with("-italic") {
+            "italic"
+        } else {
+            "normal"
+        };
         let url = format!(
             "{}/files/{family}-{subset}-{upstream_weight}-{upstream_style}.woff2",
             fonts::base_url(family, &font)
         );
-        let (bytes, mtime) = fetch_with_cache_opts(cfg, &style_name, scfg, "font", &url, now, opts)?;
-        return Ok(response(bytes, mtime, "font/woff2", cache_ttl(scfg, "font")));
+        let (bytes, mtime) =
+            fetch_with_cache_opts(cfg, &style_name, scfg, "font", &url, now, opts)?;
+        return Ok(response(
+            bytes,
+            mtime,
+            "font/woff2",
+            cache_ttl(scfg, "font"),
+        ));
     }
 
     Err(ProxyError::user("Unsupported map asset route"))
@@ -834,10 +1052,17 @@ mod tests {
             "file:///srv/a/tiles/{z}/{x}/{y}.pbf"
         );
         assert_eq!(
-            resolve_url("/vector/{z}.pbf?k=1", "https://tiles.example.test:8443/styles/x.json").unwrap(),
+            resolve_url(
+                "/vector/{z}.pbf?k=1",
+                "https://tiles.example.test:8443/styles/x.json"
+            )
+            .unwrap(),
             "https://tiles.example.test:8443/vector/{z}.pbf?k=1"
         );
-        assert_eq!(resolve_url("https://other/x", "file:///a").unwrap(), "https://other/x");
+        assert_eq!(
+            resolve_url("https://other/x", "file:///a").unwrap(),
+            "https://other/x"
+        );
         assert_eq!(normalize_path("/a/./b/../c//d"), "/a/c/d");
     }
 
@@ -850,13 +1075,23 @@ mod tests {
         });
         let scfg = scfg.as_object().unwrap();
         assert!(assert_allowed_upstream_url(scfg, "file:///srv/assets/tiles/1/2/3.pbf").is_ok());
-        assert!(assert_allowed_upstream_url(scfg, "https://tiles.example.test/vector/1.pbf").is_ok());
+        assert!(
+            assert_allowed_upstream_url(scfg, "https://tiles.example.test/vector/1.pbf").is_ok()
+        );
         assert!(assert_allowed_upstream_url(scfg, "https://evil.test/vector/1.pbf").is_err());
-        assert!(assert_allowed_upstream_url(scfg, "http://tiles.example.test/vector/1.pbf").is_err());
-        assert!(assert_allowed_upstream_url(scfg, "file:///srv/assets/fonts/../../../etc/x.pbf").is_err());
+        assert!(
+            assert_allowed_upstream_url(scfg, "http://tiles.example.test/vector/1.pbf").is_err()
+        );
+        assert!(
+            assert_allowed_upstream_url(scfg, "file:///srv/assets/fonts/../../../etc/x.pbf")
+                .is_err()
+        );
         assert!(assert_allowed_upstream_url(scfg, "file:///etc/passwd").is_err());
         let default_https_only = json!({"allowedPathPrefixes": ["/"]});
-        assert!(assert_allowed_upstream_url(default_https_only.as_object().unwrap(), "file:///x").is_err());
+        assert!(
+            assert_allowed_upstream_url(default_https_only.as_object().unwrap(), "file:///x")
+                .is_err()
+        );
     }
 
     #[test]
@@ -868,19 +1103,37 @@ mod tests {
             "cacheServerPath": "/c"
         }))
         .unwrap();
-        assert!(is_mapbox_asset_request(&cfg, "/map-assets/styles/city-default.json"));
-        assert!(is_mapbox_asset_request(&cfg, "/map-assets/tiles/city-default/source/0/0/0/0.pbf"));
-        assert!(is_mapbox_asset_request(&cfg, "/map-assets/fonts/city-default/ubuntu/400.css"));
+        assert!(is_mapbox_asset_request(
+            &cfg,
+            "/map-assets/styles/city-default.json"
+        ));
+        assert!(is_mapbox_asset_request(
+            &cfg,
+            "/map-assets/tiles/city-default/source/0/0/0/0.pbf"
+        ));
+        assert!(is_mapbox_asset_request(
+            &cfg,
+            "/map-assets/fonts/city-default/ubuntu/400.css"
+        ));
         assert!(!is_mapbox_asset_request(&cfg, "/tiles?x=0&y=0&z=0"));
-        assert!(!is_mapbox_asset_request(&cfg, "/other/styles/city-default.json"));
+        assert!(!is_mapbox_asset_request(
+            &cfg,
+            "/other/styles/city-default.json"
+        ));
         let alias = ProxyConfig::from_value(json!({
             "publicBasePath": "/map-assets",
             "styles": {"city-default": []}
         }))
         .unwrap();
-        assert!(is_mapbox_asset_request(&alias, "/map-assets/styles/city-default.json"));
+        assert!(is_mapbox_asset_request(
+            &alias,
+            "/map-assets/styles/city-default.json"
+        ));
         let nobase = ProxyConfig::from_value(json!({"styles": {"city-default": []}})).unwrap();
-        assert!(is_mapbox_asset_request(&nobase, "/styles/city-default.json"));
+        assert!(is_mapbox_asset_request(
+            &nobase,
+            "/styles/city-default.json"
+        ));
         assert!(!is_mapbox_asset_request(&nobase, "/health"));
     }
 }

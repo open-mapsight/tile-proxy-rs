@@ -1,0 +1,7 @@
+.git
+.github
+target
+bench
+BENCHMARK.md
+dist
+*.log

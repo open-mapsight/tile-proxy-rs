@@ -29,6 +29,37 @@ A standalone Rust HTTP/HTTPS, WMS, raster-pipeline, and Mapbox/MapLibre style ti
   - **TileJSON** (`/tilejson/{style}/{source}.json`), **vector tiles** (`/tiles/{style}/{source}/{idx}/{z}/{x}/{y}.pbf`), **sprites** (`/sprites/{style}/{b64}.{json|png}`), **glyphs** (`/glyphs/{style}/{b64}/{fontstack}/{range}.pbf`), and **Fontsource web-fonts** (`/fonts/{style}/{family}/{weight}[-italic].css` & `.woff2`).
   - Uses PHP's `{cacheServerPath}/mapbox-style-proxy/{style}/{type}/{sha1(url)}` layout with in-process striped locking to prevent cold stampedes without adding extra lock files.
 
+## Installation
+
+### Docker (GHCR — `linux/amd64` and `linux/arm64`)
+
+```sh
+docker pull ghcr.io/open-mapsight/tile-proxy-rs:latest
+
+docker run --rm -p 8080:8080 \
+  -v /path/to/config:/config:ro \
+  -v /path/to/cache:/cache \
+  ghcr.io/open-mapsight/tile-proxy-rs:latest \
+  serve --config /config/config.jsonc --listen 0.0.0.0:8080
+```
+
+The container runs as non-root (`uid 65532`) on `gcr.io/distroless/static-debian12:nonroot` with Debian root CA certificates included. To trust an internal/custom CA bundle, mount it and pass `-e SSL_CERT_FILE=/config/ca.pem`.
+
+### Prebuilt Static Linux Binaries (GitHub Releases)
+
+Download `tile-proxy-rs-<tag>-linux-amd64.tar.gz` or `tile-proxy-rs-<tag>-linux-arm64.tar.gz` from [GitHub Releases](https://github.com/open-mapsight/tile-proxy-rs/releases). Binaries are statically linked (`musl` + `rustls`, zero OpenSSL or glibc runtime dependencies) and ship with `SHA256SUMS`, a CycloneDX SBOM, and GitHub SLSA provenance attestations:
+
+```sh
+gh attestation verify tile-proxy-rs-v0.1.0-linux-amd64.tar.gz --repo open-mapsight/tile-proxy-rs
+gh attestation verify oci://ghcr.io/open-mapsight/tile-proxy-rs:v0.1.0 --owner open-mapsight
+```
+
+### Build from Source
+
+```sh
+cargo install --git https://github.com/open-mapsight/tile-proxy-rs tile-proxy-rs --locked
+```
+
 ## Quick Start
 
 ```sh
@@ -48,8 +79,8 @@ target/release/tile-proxy-rs serve --config /path/to/config.jsonc --listen 127.0
 
 | Flag | Description |
 |---|---|
-| `--config FILE.jsonc` | Path to a PHP-compatible JSONC configuration file. |
-| `--listen ADDR` | Bind address (default `127.0.0.1:8080`). |
+| `--config FILE.jsonc` | Path to a PHP-compatible JSONC configuration file (fallback: `TILE_PROXY_CONFIG`). |
+| `--listen ADDR` | Bind address (default `127.0.0.1:8080`, fallback: `TILE_PROXY_LISTEN`). |
 | `--no-atime-lock` | Skip `flock()` and `touch()` on warm hits; misses fall back to the locked path. |
 | `--etag` | Emit weak `ETag` headers and honour `If-None-Match` (off by default for PHP parity). |
 | `--allow-rust-ops` | Enable Rust-only pixel ops (`tint`, `recolor`, `brightness`, `contrast`, `opacity`, `grayscale`). |
@@ -58,7 +89,7 @@ target/release/tile-proxy-rs serve --config /path/to/config.jsonc --listen 127.0
 | `--blocking-threads N` | Max blocking pool threads (default `128`). |
 | `--admin-path /__tile-proxy` | Expose JSON runtime & lock stats at `GET {admin-path}/stats`. |
 
-Other subcommands: `check-config`, `cache-path`, `apply-ops`, `synth`, `golden`.
+Other subcommands: `check-config`, `cache-path`, `apply-ops`, `synth`, `golden`, `--version`.
 
 ## Deliberate Divergences from PHP
 

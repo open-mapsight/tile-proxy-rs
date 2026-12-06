@@ -50,10 +50,18 @@ impl Args {
         None
     }
     fn list(&self, n: &str, default: &str) -> Vec<String> {
-        self.value(n).unwrap_or_else(|| default.into()).split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+        self.value(n)
+            .unwrap_or_else(|| default.into())
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
     }
     fn num(&self, n: &str, default: u64) -> Result<u64, String> {
-        self.value(n).map(|v| v.parse().map_err(|_| format!("bad {n}"))).transpose().map(|v| v.unwrap_or(default))
+        self.value(n)
+            .map(|v| v.parse().map_err(|_| format!("bad {n}")))
+            .transpose()
+            .map(|v| v.unwrap_or(default))
     }
     fn positionals(&self) -> Vec<&String> {
         let mut out = Vec::new();
@@ -74,17 +82,32 @@ impl Args {
 }
 
 fn read_first_line(path: &str) -> String {
-    std::fs::read_to_string(path).unwrap_or_default().lines().next().unwrap_or("").trim().to_string()
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 fn host_info() -> Value {
     let cg = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
-    let cg_path = cg.lines().find_map(|l| l.strip_prefix("0::")).unwrap_or("").to_string();
+    let cg_path = cg
+        .lines()
+        .find_map(|l| l.strip_prefix("0::"))
+        .unwrap_or("")
+        .to_string();
     let cg_file = |f: &str| read_first_line(&format!("/sys/fs/cgroup{cg_path}/{f}"));
     let cpu_max = cg_file("cpu.max");
     let quota = cpu_max
         .split_once(' ')
-        .and_then(|(q, p)| Some(format!("{:.0}%", q.parse::<f64>().ok()? / p.parse::<f64>().ok()? * 100.0)))
+        .and_then(|(q, p)| {
+            Some(format!(
+                "{:.0}%",
+                q.parse::<f64>().ok()? / p.parse::<f64>().ok()? * 100.0
+            ))
+        })
         .unwrap_or_else(|| "none".into());
     json!({
         "hostname": read_first_line("/proc/sys/kernel/hostname"),
@@ -115,9 +138,14 @@ struct Spawned {
 
 fn spawn_rust(bin: &Path, cfg: &Path, mode: &str, workers: u64) -> Result<Spawned, String> {
     let mut cmd = Command::new(bin);
-    cmd.args(["serve", "--config"])
-        .arg(cfg)
-        .args(["--listen", "127.0.0.1:0", "--admin-path", ADMIN, "--workers", &workers.to_string()]);
+    cmd.args(["serve", "--config"]).arg(cfg).args([
+        "--listen",
+        "127.0.0.1:0",
+        "--admin-path",
+        ADMIN,
+        "--workers",
+        &workers.to_string(),
+    ]);
     match mode {
         "locked" => {}
         "lockfree" => {
@@ -125,12 +153,24 @@ fn spawn_rust(bin: &Path, cfg: &Path, mode: &str, workers: u64) -> Result<Spawne
         }
         other => return Err(format!("unknown mode {other:?}")),
     }
-    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().map_err(|e| format!("{}: {e}", bin.display()))?;
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|e| format!("{}: {e}", bin.display()))?;
     let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     out.read_line(&mut line).map_err(|e| e.to_string())?;
-    let addr = line.trim().strip_prefix("listening on ").ok_or_else(|| format!("server did not start: {line:?}"))?.to_string();
-    Ok(Spawned { child, addr, _stdout: out })
+    let addr = line
+        .trim()
+        .strip_prefix("listening on ")
+        .ok_or_else(|| format!("server did not start: {line:?}"))?
+        .to_string();
+    Ok(Spawned {
+        child,
+        addr,
+        _stdout: out,
+    })
 }
 
 fn stop(mut s: Spawned) {
@@ -203,9 +243,16 @@ fn audit_after(root: &Path, manifest: &Value) -> Value {
     let touched = tiles
         .iter()
         .filter_map(|t| t["metadataFile"].as_str())
-        .filter(|m| mtime(&root.join(m)).map(|t| t != corpus::MTIME).unwrap_or(false))
+        .filter(|m| {
+            mtime(&root.join(m))
+                .map(|t| t != corpus::MTIME)
+                .unwrap_or(false)
+        })
         .count();
-    let with_meta = tiles.iter().filter(|t| t["metadataFile"].is_string()).count();
+    let with_meta = tiles
+        .iter()
+        .filter(|t| t["metadataFile"].is_string())
+        .count();
     let modified = tiles
         .iter()
         .filter(|t| {
@@ -214,9 +261,17 @@ fn audit_after(root: &Path, manifest: &Value) -> Value {
             mtime(&p) != Some(corpus::MTIME) || size != t["bytes"].as_u64().unwrap()
         })
         .count();
-    let litter = manifest["notFound"].as_array().unwrap().iter().filter(|n| root.join(n["litter"].as_str().unwrap()).exists()).count();
+    let litter = manifest["notFound"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| root.join(n["litter"].as_str().unwrap()).exists())
+        .count();
     let files = corpus::files_under(&root.join("cache"));
-    let tmp = files.iter().filter(|f| f.to_string_lossy().contains(".tmp-")).count();
+    let tmp = files
+        .iter()
+        .filter(|f| f.to_string_lossy().contains(".tmp-"))
+        .count();
     json!({
         "metadataFilesTouched": touched, "metadataFiles": with_meta,
         "cacheFilesModified": modified, "notFoundLockFilesCreated": litter,
@@ -233,7 +288,10 @@ fn load_bodies(root: &Path, manifest: &Value) -> Result<Vec<Vec<u8>>, String> {
             let p = root.join(t["cacheFile"].as_str().unwrap());
             let b = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
             if sha256::hex_digest(&b) != t["sha256"].as_str().unwrap() {
-                return Err(format!("{} does not match the manifest (regenerate the corpus)", p.display()));
+                return Err(format!(
+                    "{} does not match the manifest (regenerate the corpus)",
+                    p.display()
+                ));
             }
             Ok(b)
         })
@@ -259,16 +317,34 @@ fn bench_server(
     eprintln!("[{label}] parity pass on {addr}{base} …");
     let par = parity::check_server(addr, base, manifest, label.starts_with("rust"));
     let checks = par["checks"].as_object().unwrap();
-    let total: u64 = checks.values().map(|v| v["checked"].as_u64().unwrap()).sum();
+    let total: u64 = checks
+        .values()
+        .map(|v| v["checked"].as_u64().unwrap())
+        .sum();
     let ok: u64 = checks.values().map(|v| v["match"].as_u64().unwrap()).sum();
-    eprintln!("[{label}] parity {ok}/{total} checks OK{}", if par["ok"] == true { "" } else { "  ← FAILURES" });
+    eprintln!(
+        "[{label}] parity {ok}/{total} checks OK{}",
+        if par["ok"] == true {
+            ""
+        } else {
+            "  ← FAILURES"
+        }
+    );
     for f in par["failures"].as_array().unwrap().iter().take(8) {
         eprintln!("    {}", f.as_str().unwrap_or(""));
     }
     let after_parity = sample(pid);
 
-    let mixes = load::mixes(manifest, base, &args.list("--mixes", "hit,cond304,miss404,mixed,hot"))?;
-    let conc: Vec<usize> = args.list("--concurrency", "1,8,32,64").iter().map(|c| c.parse().map_err(|_| format!("bad concurrency {c}"))).collect::<Result<_, _>>()?;
+    let mixes = load::mixes(
+        manifest,
+        base,
+        &args.list("--mixes", "hit,cond304,miss404,mixed,hot"),
+    )?;
+    let conc: Vec<usize> = args
+        .list("--concurrency", "1,8,32,64")
+        .iter()
+        .map(|c| c.parse().map_err(|_| format!("bad concurrency {c}")))
+        .collect::<Result<_, _>>()?;
     let window = load::Window {
         warmup: Duration::from_millis(args.num("--warmup-ms", 500)?),
         measure: Duration::from_millis(args.num("--duration-ms", 3000)?),
@@ -280,15 +356,37 @@ fn bench_server(
         for &c in &conc {
             let mut runs = Vec::new();
             for rep in 0..repeat {
-                let s0 = if admin { admin_stats(addr) } else { Value::Null };
-                let mut res = load::run_scenario(addr, mix, bodies, c, &window, seed.wrapping_add(rep * 7919), || sample(pid));
-                let s1 = if admin { admin_stats(addr) } else { Value::Null };
+                let s0 = if admin {
+                    admin_stats(addr)
+                } else {
+                    Value::Null
+                };
+                let mut res = load::run_scenario(
+                    addr,
+                    mix,
+                    bodies,
+                    c,
+                    &window,
+                    seed.wrapping_add(rep * 7919),
+                    || sample(pid),
+                );
+                let s1 = if admin {
+                    admin_stats(addr)
+                } else {
+                    Value::Null
+                };
                 let reqs = res["requests"].as_f64().unwrap_or(0.0);
                 if pid.is_some() {
-                    let cpu = res["serverAfter"]["cpuS"].as_f64().unwrap_or(0.0) - res["serverBefore"]["cpuS"].as_f64().unwrap_or(0.0);
+                    let cpu = res["serverAfter"]["cpuS"].as_f64().unwrap_or(0.0)
+                        - res["serverBefore"]["cpuS"].as_f64().unwrap_or(0.0);
                     res["serverCpuS"] = json!((cpu * 1000.0).round() / 1000.0);
-                    res["serverCpuUsPerReq"] = json!(if reqs > 0.0 { (cpu / reqs * 1e6 * 10.0).round() / 10.0 } else { 0.0 });
-                    res["serverCores"] = json!((cpu / window.measure.as_secs_f64() * 100.0).round() / 100.0);
+                    res["serverCpuUsPerReq"] = json!(if reqs > 0.0 {
+                        (cpu / reqs * 1e6 * 10.0).round() / 10.0
+                    } else {
+                        0.0
+                    });
+                    res["serverCores"] =
+                        json!((cpu / window.measure.as_secs_f64() * 100.0).round() / 100.0);
                     res["serverRssKb"] = res["serverAfter"]["rssKb"].clone();
                 }
                 res["counters"] = delta(&s0, &s1);
@@ -298,8 +396,16 @@ fn bench_server(
             let all_rps: Vec<Value> = runs.iter().map(|r| r["rps"].clone()).collect();
             let all_p99: Vec<Value> = runs.iter().map(|r| r["latencyMs"]["p99"].clone()).collect();
             let errors: u64 = runs.iter().map(|r| r["errors"].as_u64().unwrap_or(0)).sum();
-            let mismatches: u64 = runs.iter().map(|r| r["mismatches"].as_u64().unwrap_or(0)).sum();
-            runs.sort_by(|a, b| a["rps"].as_f64().unwrap_or(0.0).total_cmp(&b["rps"].as_f64().unwrap_or(0.0)));
+            let mismatches: u64 = runs
+                .iter()
+                .map(|r| r["mismatches"].as_u64().unwrap_or(0))
+                .sum();
+            runs.sort_by(|a, b| {
+                a["rps"]
+                    .as_f64()
+                    .unwrap_or(0.0)
+                    .total_cmp(&b["rps"].as_f64().unwrap_or(0.0))
+            });
             let mut res = runs.swap_remove(runs.len() / 2);
             res["repeat"] = json!({"runs": repeat, "rps": all_rps, "p99Ms": all_p99, "errors": errors, "mismatches": mismatches, "picked": "median rps"});
             res["description"] = json!(mix.description);
@@ -313,7 +419,11 @@ fn bench_server(
         }
     }
     let fin = sample(pid);
-    let stats = if admin { admin_stats(addr) } else { Value::Null };
+    let stats = if admin {
+        admin_stats(addr)
+    } else {
+        Value::Null
+    };
     Ok(json!({
         "label": label,
         "mode": mode,
@@ -330,33 +440,59 @@ fn bench_server(
 }
 
 fn cmd_run(args: &Args) -> Result<(), String> {
-    let root = PathBuf::from(args.value("--corpus").unwrap_or_else(|| "bench/corpus".into()));
+    let root = PathBuf::from(
+        args.value("--corpus")
+            .unwrap_or_else(|| "bench/corpus".into()),
+    );
     let manifest = corpus::load_manifest(&root)?;
     let bodies = Arc::new(load_bodies(&root, &manifest)?);
-    eprintln!("corpus {} — {} tiles, {} bytes, fingerprint {}", root.display(), bodies.len(), manifest["totalBytes"], &manifest["fingerprint"].as_str().unwrap()[..16]);
+    eprintln!(
+        "corpus {} — {} tiles, {} bytes, fingerprint {}",
+        root.display(),
+        bodies.len(),
+        manifest["totalBytes"],
+        &manifest["fingerprint"].as_str().unwrap()[..16]
+    );
     let mut servers = Vec::new();
     let label_default;
     if let Some(target) = args.value("--target") {
         let (addr, base) = client::parse_base_url(&target)?;
         let label = args.value("--label").unwrap_or_else(|| "external".into());
         label_default = label.clone();
-        let pid = args.value("--pid").map(|p| p.parse::<u32>().map_err(|_| "bad --pid".to_string())).transpose()?;
+        let pid = args
+            .value("--pid")
+            .map(|p| p.parse::<u32>().map_err(|_| "bad --pid".to_string()))
+            .transpose()?;
         audit_reset(&root, &manifest)?;
-        let mut s = bench_server(&label, "external", &addr, &base, pid, false, &manifest, &bodies, args)?;
+        let mut s = bench_server(
+            &label, "external", &addr, &base, pid, false, &manifest, &bodies, args,
+        )?;
         s["cacheAudit"] = audit_after(&root, &manifest);
         servers.push(s);
     } else {
         label_default = "rust".into();
         let bin = match args.value("--server-bin") {
             Some(b) => PathBuf::from(b),
-            None => std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("tile-proxy-rs"),
+            None => std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .with_file_name("tile-proxy-rs"),
         };
         let workers = args.num("--workers", 4)?;
         for mode in args.list("--modes", "locked,lockfree") {
             audit_reset(&root, &manifest)?;
             let srv = spawn_rust(&bin, &root.join("config.jsonc"), &mode, workers)?;
             let label = format!("rust-{mode}");
-            let res = bench_server(&label, &mode, &srv.addr.clone(), "", Some(srv.child.id()), true, &manifest, &bodies, args);
+            let res = bench_server(
+                &label,
+                &mode,
+                &srv.addr.clone(),
+                "",
+                Some(srv.child.id()),
+                true,
+                &manifest,
+                &bodies,
+                args,
+            );
             stop(srv);
             let mut s = res?;
             s["cacheAudit"] = audit_after(&root, &manifest);
@@ -366,7 +502,10 @@ fn cmd_run(args: &Args) -> Result<(), String> {
         }
         audit_reset(&root, &manifest)?;
     }
-    let out = PathBuf::from(args.value("--out").unwrap_or_else(|| format!("bench/results/{label_default}.json")));
+    let out = PathBuf::from(
+        args.value("--out")
+            .unwrap_or_else(|| format!("bench/results/{label_default}.json")),
+    );
     let result = json!({
         "generator": concat!("tile-bench ", env!("CARGO_PKG_VERSION")),
         "finishedAt": now_iso(),
@@ -378,11 +517,15 @@ fn cmd_run(args: &Args) -> Result<(), String> {
     if let Some(d) = out.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&out, serde_json::to_string_pretty(&result).unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(&out, serde_json::to_string_pretty(&result).unwrap())
+        .map_err(|e| e.to_string())?;
     eprintln!("wrote {}", out.display());
     let bad = result["servers"].as_array().unwrap().iter().any(|s| {
         s["parity"]["ok"] != true && s["label"].as_str().unwrap_or("").starts_with("rust")
-            || s["scenarios"].as_array().unwrap().iter().any(|x| x["repeat"]["mismatches"].as_u64() != Some(0) || x["repeat"]["errors"].as_u64() != Some(0))
+            || s["scenarios"].as_array().unwrap().iter().any(|x| {
+                x["repeat"]["mismatches"].as_u64() != Some(0)
+                    || x["repeat"]["errors"].as_u64() != Some(0)
+            })
     });
     if bad {
         return Err("parity failures or mismatching responses (see results JSON)".into());
@@ -391,7 +534,10 @@ fn cmd_run(args: &Args) -> Result<(), String> {
 }
 
 fn cmd_parity(args: &Args) -> Result<(), String> {
-    let root = PathBuf::from(args.value("--corpus").unwrap_or_else(|| "bench/corpus".into()));
+    let root = PathBuf::from(
+        args.value("--corpus")
+            .unwrap_or_else(|| "bench/corpus".into()),
+    );
     let manifest = corpus::load_manifest(&root)?;
     let a = client::parse_base_url(&args.value("--a").ok_or("missing --a URL")?)?;
     let b = client::parse_base_url(&args.value("--b").ok_or("missing --b URL")?)?;
@@ -405,7 +551,13 @@ fn cmd_parity(args: &Args) -> Result<(), String> {
         eprintln!("  {k:<28} {}/{}", v["match"], v["checked"]);
     }
     for d in res["expectedDivergences"].as_array().unwrap() {
-        eprintln!("  expected divergence {:<32} {} vs {} ({})", d["name"].as_str().unwrap(), d["a"], d["b"], d["kind"].as_str().unwrap());
+        eprintln!(
+            "  expected divergence {:<32} {} vs {} ({})",
+            d["name"].as_str().unwrap(),
+            d["a"],
+            d["b"],
+            d["kind"].as_str().unwrap()
+        );
     }
     if res["ok"] == true {
         eprintln!("parity OK");
@@ -417,37 +569,70 @@ fn cmd_parity(args: &Args) -> Result<(), String> {
 
 fn cmd_report(files: &[&String]) -> Result<(), String> {
     for f in files {
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?).map_err(|e| e.to_string())?;
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?)
+                .map_err(|e| e.to_string())?;
         println!("### {f}\n");
-        println!("host `{}` · {} CPUs · cgroup CPU quota {} · memory.max {} · {}\n", v["host"]["hostname"].as_str().unwrap_or("?"), v["host"]["cpus"], v["host"]["cgroupCpuQuota"].as_str().unwrap_or("?"), v["host"]["cgroupMemoryMax"].as_str().unwrap_or("?"), v["finishedAt"].as_str().unwrap_or(""));
+        println!(
+            "host `{}` · {} CPUs · cgroup CPU quota {} · memory.max {} · {}\n",
+            v["host"]["hostname"].as_str().unwrap_or("?"),
+            v["host"]["cpus"],
+            v["host"]["cgroupCpuQuota"].as_str().unwrap_or("?"),
+            v["host"]["cgroupMemoryMax"].as_str().unwrap_or("?"),
+            v["finishedAt"].as_str().unwrap_or("")
+        );
         let servers = v["servers"].as_array().unwrap();
-        println!("| server | parity checks | peak RSS | idle RSS | metadata touched | 404 lock files |");
+        println!(
+            "| server | parity checks | peak RSS | idle RSS | metadata touched | 404 lock files |"
+        );
         println!("|---|---|---|---|---|---|");
         for s in servers {
             let checks = s["parity"]["checks"].as_object().unwrap();
-            let total: u64 = checks.values().map(|x| x["checked"].as_u64().unwrap()).sum();
+            let total: u64 = checks
+                .values()
+                .map(|x| x["checked"].as_u64().unwrap())
+                .sum();
             let ok: u64 = checks.values().map(|x| x["match"].as_u64().unwrap()).sum();
             println!(
                 "| {} | {ok}/{total} | {:.1} MiB | {:.1} MiB | {}/{} | {} |",
                 s["label"].as_str().unwrap(),
                 s["peakRssKb"].as_f64().unwrap_or(0.0) / 1024.0,
                 s["idle"]["rssKb"].as_f64().unwrap_or(0.0) / 1024.0,
-                s["cacheAudit"]["metadataFilesTouched"], s["cacheAudit"]["metadataFiles"], s["cacheAudit"]["notFoundLockFilesCreated"]
+                s["cacheAudit"]["metadataFilesTouched"],
+                s["cacheAudit"]["metadataFiles"],
+                s["cacheAudit"]["notFoundLockFilesCreated"]
             );
         }
         println!();
-        let header: Vec<String> = servers.iter().map(|s| s["label"].as_str().unwrap().to_string()).collect();
-        println!("| mix | clients | {} |", header.iter().map(|h| format!("{h} req/s | {h} p50 / p95 / p99 ms | {h} µs CPU/req")).collect::<Vec<_>>().join(" | "));
+        let header: Vec<String> = servers
+            .iter()
+            .map(|s| s["label"].as_str().unwrap().to_string())
+            .collect();
+        println!(
+            "| mix | clients | {} |",
+            header
+                .iter()
+                .map(|h| format!("{h} req/s | {h} p50 / p95 / p99 ms | {h} µs CPU/req"))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        );
         println!("|---|---|{}", "---|".repeat(header.len() * 3));
         let first = servers[0]["scenarios"].as_array().unwrap();
         for (i, sc) in first.iter().enumerate() {
-            let mut row = format!("| {} | {} |", sc["mix"].as_str().unwrap(), sc["concurrency"]);
+            let mut row = format!(
+                "| {} | {} |",
+                sc["mix"].as_str().unwrap(),
+                sc["concurrency"]
+            );
             for s in servers {
                 let x = &s["scenarios"][i];
                 let l = &x["latencyMs"];
                 row.push_str(&format!(
                     " {} | {:.3} / {:.3} / {:.3} | {} |",
-                    x["rps"], l["p50"].as_f64().unwrap_or(0.0), l["p95"].as_f64().unwrap_or(0.0), l["p99"].as_f64().unwrap_or(0.0),
+                    x["rps"],
+                    l["p50"].as_f64().unwrap_or(0.0),
+                    l["p95"].as_f64().unwrap_or(0.0),
+                    l["p99"].as_f64().unwrap_or(0.0),
                     x["serverCpuUsPerReq"]
                 ));
             }
@@ -463,7 +648,11 @@ fn run(args: Args) -> Result<(), String> {
     match pos.first().map(|s| s.as_str()) {
         Some("corpus") => {
             let out = PathBuf::from(args.value("--out").unwrap_or_else(|| "bench/corpus".into()));
-            let spec = if args.flag("--tiny") { corpus::Spec::tiny() } else { corpus::Spec::full() };
+            let spec = if args.flag("--tiny") {
+                corpus::Spec::tiny()
+            } else {
+                corpus::Spec::full()
+            };
             let t = Instant::now();
             let m = corpus::build(&out, &spec)?;
             println!(

@@ -7,7 +7,10 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
 /// `MapboxStyleTransforms::apply()`
-pub fn apply(mut style: Map<String, Value>, style_cfg: &Map<String, Value>) -> ProxyResult<Map<String, Value>> {
+pub fn apply(
+    mut style: Map<String, Value>,
+    style_cfg: &Map<String, Value>,
+) -> ProxyResult<Map<String, Value>> {
     let transforms = style_cfg
         .get("transforms")
         .and_then(php::array_values)
@@ -20,22 +23,38 @@ pub fn apply(mut style: Map<String, Value>, style_cfg: &Map<String, Value>) -> P
         let op = transform.get("op").and_then(Value::as_str).unwrap_or("");
         style = match op {
             "removeLayersById" => {
-                let ids = transform.get("ids").and_then(php::array_values).unwrap_or_default();
+                let ids = transform
+                    .get("ids")
+                    .and_then(php::array_values)
+                    .unwrap_or_default();
                 remove_layers_by_id(style, &ids)
             }
             "removeLayersByIdContains" => {
-                let contains = transform.get("contains").map(php::to_string).unwrap_or_default();
+                let contains = transform
+                    .get("contains")
+                    .map(php::to_string)
+                    .unwrap_or_default();
                 remove_layers_by_id_contains(style, &contains)
             }
             "setLayerProperties" => set_layer_properties(style, transform)?,
             "mergeAdjacentLayers" => layer_merger::apply(style),
             "mapFonts" => map_fonts(style, transform.get("fonts"))?,
             "removeLayersByIdPrefixExcept" => {
-                let prefixes = transform.get("prefixes").and_then(php::array_values).unwrap_or_default();
-                let except = transform.get("except").and_then(php::array_values).unwrap_or_default();
+                let prefixes = transform
+                    .get("prefixes")
+                    .and_then(php::array_values)
+                    .unwrap_or_default();
+                let except = transform
+                    .get("except")
+                    .and_then(php::array_values)
+                    .unwrap_or_default();
                 remove_layers_by_id_prefix_except(style, &prefixes, &except)
             }
-            other => return Err(ProxyError::runtime(format!("Unsupported style transform: \"{other}\""))),
+            other => {
+                return Err(ProxyError::runtime(format!(
+                    "Unsupported style transform: \"{other}\""
+                )))
+            }
         };
     }
 
@@ -43,7 +62,10 @@ pub fn apply(mut style: Map<String, Value>, style_cfg: &Map<String, Value>) -> P
 }
 
 /// `MapboxStyleTransforms::mapFonts()`
-pub fn map_fonts(mut style: Map<String, Value>, fonts_val: Option<&Value>) -> ProxyResult<Map<String, Value>> {
+pub fn map_fonts(
+    mut style: Map<String, Value>,
+    fonts_val: Option<&Value>,
+) -> ProxyResult<Map<String, Value>> {
     let mut fonts: HashMap<String, String> = HashMap::new();
     match fonts_val {
         None | Some(Value::Null) => {}
@@ -87,7 +109,9 @@ pub fn map_fonts(mut style: Map<String, Value>, fonts_val: Option<&Value>) -> Pr
                         arr.into_iter()
                             .map(|v| {
                                 let s = v.as_str().unwrap_or("");
-                                Value::String(fonts.get(s).cloned().unwrap_or_else(|| s.to_string()))
+                                Value::String(
+                                    fonts.get(s).cloned().unwrap_or_else(|| s.to_string()),
+                                )
                             })
                             .collect(),
                     );
@@ -134,7 +158,9 @@ pub fn map_fonts(mut style: Map<String, Value>, fonts_val: Option<&Value>) -> Pr
         }
     }
 
-    let layers = style.remove("layers").unwrap_or_else(|| Value::Array(Vec::new()));
+    let layers = style
+        .remove("layers")
+        .unwrap_or_else(|| Value::Array(Vec::new()));
     style.insert("layers".into(), visit(layers, &fonts));
     Ok(style)
 }
@@ -149,18 +175,29 @@ pub fn set_layer_properties(
         None | Some(Value::Null) => &empty_map,
         Some(Value::Object(m)) => m,
         Some(Value::Array(a)) if a.is_empty() => &empty_map,
-        _ => return Err(ProxyError::runtime("setLayerProperties requires selector and properties objects")),
+        _ => {
+            return Err(ProxyError::runtime(
+                "setLayerProperties requires selector and properties objects",
+            ))
+        }
     };
     let properties = match transform.get("properties") {
         None | Some(Value::Null) => &empty_map,
         Some(Value::Object(m)) => m,
         Some(Value::Array(a)) if a.is_empty() => &empty_map,
-        _ => return Err(ProxyError::runtime("setLayerProperties requires selector and properties objects")),
+        _ => {
+            return Err(ProxyError::runtime(
+                "setLayerProperties requires selector and properties objects",
+            ))
+        }
     };
 
     let mut parsed_selector: Vec<(&str, Vec<String>)> = Vec::with_capacity(selector.len());
     for (field, values) in selector {
-        if !matches!(field.as_str(), "ids" | "prefixes" | "sourceLayers" | "types") {
+        if !matches!(
+            field.as_str(),
+            "ids" | "prefixes" | "sourceLayers" | "types"
+        ) {
             return Err(ProxyError::runtime("Invalid setLayerProperties selector"));
         }
         let Some(items) = php::array_values(values) else {
@@ -177,7 +214,10 @@ pub fn set_layer_properties(
     }
 
     for (field, value) in properties {
-        if !matches!(field.as_str(), "paint" | "layout" | "filter" | "minzoom" | "maxzoom") {
+        if !matches!(
+            field.as_str(),
+            "paint" | "layout" | "filter" | "minzoom" | "maxzoom"
+        ) {
             return Err(ProxyError::runtime("Invalid setLayerProperties property"));
         }
         if matches!(field.as_str(), "paint" | "layout")
@@ -248,7 +288,12 @@ pub fn set_layer_properties(
                         }
                     }
                 }
-                if layer.get(field).and_then(Value::as_object).map(Map::is_empty).unwrap_or(false) {
+                if layer
+                    .get(field)
+                    .and_then(Value::as_object)
+                    .map(Map::is_empty)
+                    .unwrap_or(false)
+                {
                     layer.shift_remove(field);
                 }
             } else if value.is_null() {
@@ -276,7 +321,9 @@ pub fn remove_layers_by_id(mut style: Map<String, Value>, ids: &[&Value]) -> Map
         .map(|v| php::to_string(v))
         .collect();
     layers.retain(|layer| {
-        let Some(obj) = layer.as_object() else { return true };
+        let Some(obj) = layer.as_object() else {
+            return true;
+        };
         let Some(id) = obj.get("id") else { return true };
         if !(id.is_string() || id.is_i64() || id.is_u64()) {
             return true;
@@ -287,7 +334,10 @@ pub fn remove_layers_by_id(mut style: Map<String, Value>, ids: &[&Value]) -> Map
 }
 
 /// `MapboxStyleTransforms::removeLayersByIdContains()`
-pub fn remove_layers_by_id_contains(mut style: Map<String, Value>, contains: &str) -> Map<String, Value> {
+pub fn remove_layers_by_id_contains(
+    mut style: Map<String, Value>,
+    contains: &str,
+) -> Map<String, Value> {
     if contains.is_empty() {
         return style;
     }
@@ -295,7 +345,11 @@ pub fn remove_layers_by_id_contains(mut style: Map<String, Value>, contains: &st
         return style;
     };
     layers.retain(|layer| {
-        let Some(id) = layer.as_object().and_then(|o| o.get("id")).and_then(Value::as_str) else {
+        let Some(id) = layer
+            .as_object()
+            .and_then(|o| o.get("id"))
+            .and_then(Value::as_str)
+        else {
             return true;
         };
         !id.contains(contains)
@@ -318,7 +372,11 @@ pub fn remove_layers_by_id_prefix_except(
     };
     let except_set: HashSet<&str> = except.iter().filter_map(|v| v.as_str()).collect();
     layers.retain(|layer| {
-        let Some(id) = layer.as_object().and_then(|o| o.get("id")).and_then(Value::as_str) else {
+        let Some(id) = layer
+            .as_object()
+            .and_then(|o| o.get("id"))
+            .and_then(Value::as_str)
+        else {
             return true;
         };
         for prefix in &prefixes {
@@ -363,7 +421,12 @@ mod tests {
         let res = apply(style, &cfg).unwrap();
         assert_eq!(
             res["layers"][0]["layout"]["text-font"],
-            json!(["case", ["get", "bold"], ["literal", ["Ubuntu SemiBold"]], ["literal", ["Ubuntu Regular", "sans-serif"]]])
+            json!([
+                "case",
+                ["get", "bold"],
+                ["literal", ["Ubuntu SemiBold"]],
+                ["literal", ["Ubuntu Regular", "sans-serif"]]
+            ])
         );
         assert_eq!(
             res["layers"][0]["layout"]["text-field"],
@@ -374,8 +437,17 @@ mod tests {
 
     #[test]
     fn font_mapping_does_not_change_property_names_or_match_labels() {
-        let expr = json!(["match", ["get", "Roboto Medium"], ["Roboto Medium", "Noto Sans Regular"], ["literal", ["Roboto Medium"]], ["get", "Noto Sans Regular"]]);
-        let style = json!({"layers": [{"layout": {"text-font": expr.clone()}}]}).as_object().unwrap().clone();
+        let expr = json!([
+            "match",
+            ["get", "Roboto Medium"],
+            ["Roboto Medium", "Noto Sans Regular"],
+            ["literal", ["Roboto Medium"]],
+            ["get", "Noto Sans Regular"]
+        ]);
+        let style = json!({"layers": [{"layout": {"text-font": expr.clone()}}]})
+            .as_object()
+            .unwrap()
+            .clone();
         let cfg = json!({"transforms": [{"op": "mapFonts", "fonts": {"Roboto Medium": "Ubuntu SemiBold", "Noto Sans Regular": "Ubuntu Regular"}}]})
             .as_object()
             .unwrap()
@@ -398,7 +470,15 @@ mod tests {
         .as_object()
         .unwrap()
         .clone();
-        let expr = json!(["interpolate", ["linear"], ["get", "shade"], 0, "#00415b", 1, "#0083b4"]);
+        let expr = json!([
+            "interpolate",
+            ["linear"],
+            ["get", "shade"],
+            0,
+            "#00415b",
+            1,
+            "#0083b4"
+        ]);
         let cfg = json!({
             "transforms": [{
                 "op": "setLayerProperties",
@@ -421,7 +501,11 @@ mod tests {
 
     #[test]
     fn transforms_compose_and_null_removes_top_level_and_empty_paint() {
-        let style = json!({"layers": [{"id": "label", "type": "symbol", "filter": ["has", "name"]}]}).as_object().unwrap().clone();
+        let style =
+            json!({"layers": [{"id": "label", "type": "symbol", "filter": ["has", "name"]}]})
+                .as_object()
+                .unwrap()
+                .clone();
         let cfg = json!({
             "transforms": [
                 {"op": "setLayerProperties", "properties": {"layout": {"visibility": "none"}}},
@@ -433,7 +517,10 @@ mod tests {
         .clone();
         let res = apply(style, &cfg).unwrap();
         assert!(res["layers"][0].get("filter").is_none());
-        assert_eq!(res["layers"][0]["layout"], json!({"visibility": "none", "text-font": ["Noto Sans Regular"]}));
+        assert_eq!(
+            res["layers"][0]["layout"],
+            json!({"visibility": "none", "text-font": ["Noto Sans Regular"]})
+        );
 
         let pattern_style = json!({"layers": [{"id": "pattern", "type": "fill", "paint": {"fill-pattern": "hatch"}}]})
             .as_object()
@@ -460,6 +547,8 @@ mod tests {
         .clone();
         let err = apply(style, &cfg).unwrap_err();
         assert_eq!(err.status(), 500);
-        assert!(err.to_string().contains("Invalid setLayerProperties selector"));
+        assert!(err
+            .to_string()
+            .contains("Invalid setLayerProperties selector"));
     }
 }

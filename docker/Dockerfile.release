@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1
+
+# Thin multi-arch release Dockerfile used by GitHub Actions after building
+# native static musl binaries on ubuntu-latest (amd64) and ubuntu-24.04-arm (arm64).
+# Build context is `dist/` containing `linux-amd64/tile-proxy-rs` and `linux-arm64/tile-proxy-rs`.
+# Guarantees byte-for-byte identity between GitHub Release archives and GHCR images.
+
+FROM --platform=$BUILDPLATFORM alpine:3.21 AS prep
+RUN mkdir -p /rootfs/cache /rootfs/config
+
+FROM gcr.io/distroless/static-debian12:nonroot
+ARG TARGETARCH
+
+LABEL org.opencontainers.image.title="tile-proxy-rs" \
+      org.opencontainers.image.description="Rust HTTP/HTTPS, WMS, raster-pipeline, and Mapbox/MapLibre style tile proxy compatible with open-mapsight/tile-proxy" \
+      org.opencontainers.image.source="https://github.com/open-mapsight/tile-proxy-rs" \
+      org.opencontainers.image.licenses="MIT"
+
+COPY linux-${TARGETARCH}/tile-proxy-rs /usr/local/bin/tile-proxy-rs
+COPY --from=prep --chown=65532:65532 /rootfs/cache /cache
+COPY --from=prep --chown=65532:65532 /rootfs/config /config
+
+USER nonroot:nonroot
+EXPOSE 8080
+VOLUME ["/cache", "/config"]
+
+ENTRYPOINT ["/usr/local/bin/tile-proxy-rs"]
+CMD ["serve", "--config", "/config/config.jsonc", "--listen", "0.0.0.0:8080"]

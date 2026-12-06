@@ -25,7 +25,9 @@ pub fn from_config(wms: &Map<String, Value>, req: &ReqArgs) -> ProxyResult<Strin
         None => "1.1.1".to_string(),
     };
     if version != "1.1.1" && version != "1.3.0" {
-        return Err(ProxyError::runtime(format!("Unsupported WMS version \"{version}\"")));
+        return Err(ProxyError::runtime(format!(
+            "Unsupported WMS version \"{version}\""
+        )));
     }
 
     let srs = match wms
@@ -69,7 +71,10 @@ pub fn from_config(wms: &Map<String, Value>, req: &ReqArgs) -> ProxyResult<Strin
         ("LAYERS".into(), layers.to_string()),
         ("STYLES".into(), styles),
         ("FORMAT".into(), format),
-        ("TRANSPARENT".into(), if transparent { "true" } else { "false" }.into()),
+        (
+            "TRANSPARENT".into(),
+            if transparent { "true" } else { "false" }.into(),
+        ),
         ("WIDTH".into(), width.to_string()),
         ("HEIGHT".into(), height.to_string()),
     ];
@@ -91,7 +96,9 @@ pub fn from_config(wms: &Map<String, Value>, req: &ReqArgs) -> ProxyResult<Strin
             Value::Object(map) => {
                 for (key, value) in map {
                     if key.is_empty() {
-                        return Err(ProxyError::runtime("WMS extraParams keys must be non-empty strings"));
+                        return Err(ProxyError::runtime(
+                            "WMS extraParams keys must be non-empty strings",
+                        ));
                     }
                     let encoded = match value {
                         Value::Bool(b) => if *b { "true" } else { "false" }.to_string(),
@@ -105,7 +112,9 @@ pub fn from_config(wms: &Map<String, Value>, req: &ReqArgs) -> ProxyResult<Strin
                 }
             }
             Value::Array(arr) if !arr.is_empty() => {
-                return Err(ProxyError::runtime("WMS extraParams keys must be non-empty strings"));
+                return Err(ProxyError::runtime(
+                    "WMS extraParams keys must be non-empty strings",
+                ));
             }
             _ => {}
         }
@@ -151,7 +160,12 @@ mod tests {
     use serde_json::json;
 
     fn equator_tile() -> ReqArgs {
-        ReqArgs { z: "18".into(), x: "131072".into(), y: "131072".into(), prefix: None }
+        ReqArgs {
+            z: "18".into(),
+            x: "131072".into(),
+            y: "131072".into(),
+            prefix: None,
+        }
     }
 
     fn parse_query_map(url: &str) -> Vec<(String, String)> {
@@ -211,7 +225,10 @@ mod tests {
         let [min_lon, min_lat, max_lon, max_lat] = xyz::bbox4326(18, 131072, 131072).unwrap();
         assert_eq!(qget(&q, "CRS"), Some("EPSG:4326"));
         assert_eq!(qget(&q, "SRS"), None);
-        assert_eq!(qget(&q, "BBOX"), Some(xyz::format_bbox(&[min_lat, min_lon, max_lat, max_lon]).as_str()));
+        assert_eq!(
+            qget(&q, "BBOX"),
+            Some(xyz::format_bbox(&[min_lat, min_lon, max_lat, max_lon]).as_str())
+        );
     }
 
     #[test]
@@ -256,7 +273,8 @@ mod tests {
     fn expand_placeholders_matches_wms_url_test() {
         let eq = equator_tile();
         assert_eq!(
-            expand_placeholders("https://example.de/wms?BBOX={bbox}&Z={z}&X={x}&Y={y}", &eq).unwrap(),
+            expand_placeholders("https://example.de/wms?BBOX={bbox}&Z={z}&X={x}&Y={y}", &eq)
+                .unwrap(),
             format!(
                 "https://example.de/wms?BBOX={}&Z=18&X=131072&Y=131072",
                 xyz::format_bbox(&xyz::bbox3857(18, 131072, 131072).unwrap())
@@ -269,7 +287,12 @@ mod tests {
                 xyz::format_bbox(&xyz::bbox4326(18, 131072, 131072).unwrap())
             )
         );
-        let prefixed = ReqArgs { z: "1".into(), x: "0".into(), y: "0".into(), prefix: Some("muted".into()) };
+        let prefixed = ReqArgs {
+            z: "1".into(),
+            x: "0".into(),
+            y: "0".into(),
+            prefix: Some("muted".into()),
+        };
         assert_eq!(
             expand_placeholders("https://example.de/{prefix}/{z}/{x}/{y}.png", &prefixed).unwrap(),
             "https://example.de/muted/1/0/0.png"
@@ -279,7 +302,8 @@ mod tests {
     #[test]
     fn validation_errors_match_php() {
         let eq = equator_tile();
-        let bad_srs = json!({"url": "https://example.de/wms", "layers": "ortho", "srs": "EPSG:25832"});
+        let bad_srs =
+            json!({"url": "https://example.de/wms", "layers": "ortho", "srs": "EPSG:25832"});
         assert!(from_config(bad_srs.as_object().unwrap(), &eq)
             .unwrap_err()
             .to_string()
@@ -287,25 +311,35 @@ mod tests {
 
         let no_layers = json!({"url": "https://example.de/wms"});
         assert_eq!(
-            from_config(no_layers.as_object().unwrap(), &eq).unwrap_err().to_string(),
+            from_config(no_layers.as_object().unwrap(), &eq)
+                .unwrap_err()
+                .to_string(),
             "WMS source requires `layers`"
         );
 
         let no_url = json!({"layers": "ortho"});
         assert_eq!(
-            from_config(no_url.as_object().unwrap(), &eq).unwrap_err().to_string(),
+            from_config(no_url.as_object().unwrap(), &eq)
+                .unwrap_err()
+                .to_string(),
             "WMS source requires `url`"
         );
 
-        let bad_ver = json!({"url": "https://example.de/wms", "layers": "ortho", "version": "2.0.0"});
+        let bad_ver =
+            json!({"url": "https://example.de/wms", "layers": "ortho", "version": "2.0.0"});
         assert_eq!(
-            from_config(bad_ver.as_object().unwrap(), &eq).unwrap_err().to_string(),
+            from_config(bad_ver.as_object().unwrap(), &eq)
+                .unwrap_err()
+                .to_string(),
             "Unsupported WMS version \"2.0.0\""
         );
 
-        let bad_extra = json!({"url": "https://example.de/wms", "layers": "ortho", "extraParams": {"": "v"}});
+        let bad_extra =
+            json!({"url": "https://example.de/wms", "layers": "ortho", "extraParams": {"": "v"}});
         assert_eq!(
-            from_config(bad_extra.as_object().unwrap(), &eq).unwrap_err().to_string(),
+            from_config(bad_extra.as_object().unwrap(), &eq)
+                .unwrap_err()
+                .to_string(),
             "WMS extraParams keys must be non-empty strings"
         );
     }

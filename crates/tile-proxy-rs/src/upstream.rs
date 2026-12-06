@@ -8,7 +8,10 @@ use crate::mapbox;
 use crate::php;
 use ipnet::IpNet;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, AUTHORIZATION, COOKIE, LOCATION, PROXY_AUTHORIZATION, USER_AGENT};
+use reqwest::header::{
+    HeaderMap, HeaderName, HeaderValue, ACCEPT, AUTHORIZATION, COOKIE, LOCATION,
+    PROXY_AUTHORIZATION, USER_AGENT,
+};
 use reqwest::redirect::Policy as RedirectPolicy;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -172,12 +175,18 @@ impl UpstreamHttpConfig {
         if let Some(v) = m.get("allowLoopback").or_else(|| m.get("allow_loopback")) {
             cfg.allow_loopback = php::to_bool(v);
         }
-        if let Some(v) = m.get("allowPrivateIps").or_else(|| m.get("allow_private_ips")) {
+        if let Some(v) = m
+            .get("allowPrivateIps")
+            .or_else(|| m.get("allow_private_ips"))
+        {
             cfg.allow_private_ips = php::to_bool(v);
         }
         if let Some(v) = m.get("allowedHosts").or_else(|| m.get("allowed_hosts")) {
             if let Some(vals) = php::array_values(v) {
-                let hosts: Vec<String> = vals.into_iter().filter_map(|x| x.as_str().map(String::from)).collect();
+                let hosts: Vec<String> = vals
+                    .into_iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect();
                 cfg.allowed_hosts = Some(hosts);
             }
         }
@@ -206,7 +215,11 @@ impl UpstreamHttpConfig {
     }
 
     pub fn effective_connect_timeout(&self) -> Duration {
-        Duration::from_secs_f64(self.connect_timeout.unwrap_or(DEFAULT_CONNECT_TIMEOUT_SECS).max(0.05))
+        Duration::from_secs_f64(
+            self.connect_timeout
+                .unwrap_or(DEFAULT_CONNECT_TIMEOUT_SECS)
+                .max(0.05),
+        )
     }
 }
 
@@ -224,19 +237,35 @@ pub struct FetchOptions<'a> {
 
 /// `UpstreamFetcher::matchesContentType()`
 pub fn matches_content_type(header: &str, expected: &str) -> bool {
-    let actual = header.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    let expected = expected.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let actual = header
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let expected = expected
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     actual == expected
 }
 
 /// `UpstreamFetcher::matchesAnyContentType()`
-pub fn matches_any_content_type(header: &str, expected: Option<&str>, alternates: &[String]) -> bool {
+pub fn matches_any_content_type(
+    header: &str,
+    expected: Option<&str>,
+    alternates: &[String],
+) -> bool {
     if let Some(exp) = expected {
         if matches_content_type(header, exp) {
             return true;
         }
     }
-    alternates.iter().any(|alt| matches_content_type(header, alt))
+    alternates
+        .iter()
+        .any(|alt| matches_content_type(header, alt))
 }
 
 // ---- SSRF IP policy -------------------------------------------------------
@@ -263,7 +292,10 @@ impl SsrfIpPolicy {
 fn canonical_ip(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V4(v4) => IpAddr::V4(v4),
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(v6)),
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
     }
 }
 
@@ -296,7 +328,8 @@ fn is_non_global_v6(ip: Ipv6Addr) -> bool {
         || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0) // 100::/64 discard
         || (s[0] == 0x0064 && s[1] == 0xff9b) // 64:ff9b::/96 & 64:ff9b:1::/48 NAT64
         || s[0] == 0x2002 // 2002::/16 6to4
-        || (s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0) // ::/96 IPv4-compatible
+        || (s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0)
+    // ::/96 IPv4-compatible
 }
 
 /// Check whether `ip` is permitted by the SSRF policy in `cfg`.
@@ -320,7 +353,9 @@ pub fn check_ip_allowed(ip: IpAddr, cfg: &UpstreamHttpConfig) -> Result<(), Stri
         if cfg.allow_loopback || cfg.allow_private_ips {
             return Ok(());
         }
-        return Err(format!("upstream loopback IP {ip} is blocked by SSRF policy"));
+        return Err(format!(
+            "upstream loopback IP {ip} is blocked by SSRF policy"
+        ));
     }
 
     if cfg.allow_private_ips {
@@ -332,7 +367,9 @@ pub fn check_ip_allowed(ip: IpAddr, cfg: &UpstreamHttpConfig) -> Result<(), Stri
         IpAddr::V6(v6) => is_non_global_v6(v6),
     };
     if blocked {
-        return Err(format!("upstream private/non-global IP {ip} is blocked by SSRF policy"));
+        return Err(format!(
+            "upstream private/non-global IP {ip} is blocked by SSRF policy"
+        ));
     }
     Ok(())
 }
@@ -359,7 +396,10 @@ pub fn validate_http_url(
 
     if let Some(allowed_hosts) = &cfg.allowed_hosts {
         let host_str = url.host_str().unwrap_or("");
-        if !allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(host_str)) {
+        if !allowed_hosts
+            .iter()
+            .any(|h| h.eq_ignore_ascii_case(host_str))
+        {
             return Err(format!("upstream host \"{host_str}\" is not allowed"));
         }
     }
@@ -394,14 +434,16 @@ impl Resolve for SsrfDnsResolver {
                 return Err(Box::new(std::io::Error::new(
                     std::io::ErrorKind::NotFound,
                     format!("DNS resolution returned no addresses for {host}"),
-                )) as Box<dyn std::error::Error + Send + Sync>);
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
             }
             for addr in &addrs {
                 if let Err(reason) = check_ip_allowed(addr.ip(), &cfg) {
                     return Err(Box::new(std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
                         reason,
-                    )) as Box<dyn std::error::Error + Send + Sync>);
+                    ))
+                        as Box<dyn std::error::Error + Send + Sync>);
                 }
             }
             let iter: Addrs = Box::new(addrs.into_iter());
@@ -462,11 +504,14 @@ fn client_for(cfg: &UpstreamHttpConfig) -> Result<reqwest::Client, String> {
 
     if let Some(proxy_str) = &cfg.proxy {
         let proxy_url = normalize_proxy_url(proxy_str);
-        let proxy = reqwest::Proxy::all(&proxy_url).map_err(|e| format!("invalid proxy \"{proxy_str}\": {e}"))?;
+        let proxy = reqwest::Proxy::all(&proxy_url)
+            .map_err(|e| format!("invalid proxy \"{proxy_str}\": {e}"))?;
         builder = builder.proxy(proxy);
     }
 
-    let client = builder.build().map_err(|e| format!("failed to build HTTP client: {e}"))?;
+    let client = builder
+        .build()
+        .map_err(|e| format!("failed to build HTTP client: {e}"))?;
     if let Ok(mut guard) = map.lock() {
         if guard.len() < 32 {
             guard.insert(key, client.clone());
@@ -512,15 +557,25 @@ fn is_redirect_status(code: u16) -> bool {
 }
 
 fn same_origin(a: &Url, b: &Url) -> bool {
-    a.scheme() == b.scheme() && a.host() == b.host() && a.port_or_known_default() == b.port_or_known_default()
+    a.scheme() == b.scheme()
+        && a.host() == b.host()
+        && a.port_or_known_default() == b.port_or_known_default()
 }
 
-fn build_headers(cfg: &UpstreamHttpConfig, accept_mime_type: Option<&str>, strip_sensitive: bool) -> HeaderMap {
+fn build_headers(
+    cfg: &UpstreamHttpConfig,
+    accept_mime_type: Option<&str>,
+    strip_sensitive: bool,
+) -> HeaderMap {
     let mut headers = HeaderMap::new();
     let mut has_ua = false;
     for (k, v) in &cfg.headers {
-        let Ok(name) = HeaderName::from_bytes(k.as_bytes()) else { continue };
-        if strip_sensitive && (name == AUTHORIZATION || name == COOKIE || name == PROXY_AUTHORIZATION) {
+        let Ok(name) = HeaderName::from_bytes(k.as_bytes()) else {
+            continue;
+        };
+        if strip_sensitive
+            && (name == AUTHORIZATION || name == COOKIE || name == PROXY_AUTHORIZATION)
+        {
             continue;
         }
         if name == USER_AGENT {
@@ -595,7 +650,11 @@ pub async fn fetch_async(url: &str, opts: &FetchOptions<'_>) -> FetchResult {
 
         let status = response.status().as_u16();
         if opts.http.allow_redirects && is_redirect_status(status) {
-            if let Some(loc_val) = response.headers().get(LOCATION).and_then(|v| v.to_str().ok()) {
+            if let Some(loc_val) = response
+                .headers()
+                .get(LOCATION)
+                .and_then(|v| v.to_str().ok())
+            {
                 if hops >= opts.http.max_redirects {
                     let msg = format!("too many redirects (max {})", opts.http.max_redirects);
                     if opts.log_warnings {
@@ -632,7 +691,11 @@ pub async fn fetch_async(url: &str, opts: &FetchOptions<'_>) -> FetchResult {
             .to_string();
 
         if let Some(expected) = opts.expected_content_type {
-            if !matches_any_content_type(&content_type, Some(expected), opts.alternate_content_types) {
+            if !matches_any_content_type(
+                &content_type,
+                Some(expected),
+                opts.alternate_content_types,
+            ) {
                 if opts.log_warnings {
                     eprintln!(
                         "tile-proxy-rs: Upstream content type mismatch ({current}): expected={expected} actual={content_type:?} status={status}"
@@ -668,7 +731,9 @@ pub fn fetch_with_options(url: &str, opts: &FetchOptions<'_>) -> FetchResult {
             tokio::runtime::RuntimeFlavor::CurrentThread => std::thread::scope(|s| {
                 s.spawn(|| fallback_runtime().block_on(fetch_async(url, opts)))
                     .join()
-                    .unwrap_or_else(|_| FetchResult::transport_error("upstream fetch thread panicked"))
+                    .unwrap_or_else(|_| {
+                        FetchResult::transport_error("upstream fetch thread panicked")
+                    })
             }),
             _ => tokio::task::block_in_place(|| handle.block_on(fetch_async(url, opts))),
         },
@@ -703,14 +768,21 @@ mod tests {
         assert_eq!(cfg.timeout, Some(12.0));
         assert_eq!(cfg.connect_timeout, Some(3.0));
         assert!(!cfg.allow_redirects);
-        assert!(cfg.headers.contains(&("Accept".into(), "application/json".into())));
-        assert!(cfg.headers.contains(&("User-Agent".into(), "tile-proxy-test".into())));
+        assert!(cfg
+            .headers
+            .contains(&("Accept".into(), "application/json".into())));
+        assert!(cfg
+            .headers
+            .contains(&("User-Agent".into(), "tile-proxy-test".into())));
         assert!(cfg.headers.contains(&("X-Retry".into(), "2".into())));
     }
 
     #[test]
     fn content_type_matching_matches_php_upstream_fetcher_test() {
-        assert!(matches_content_type("image/png; charset=binary", "image/png"));
+        assert!(matches_content_type(
+            "image/png; charset=binary",
+            "image/png"
+        ));
         assert!(!matches_content_type("application/json", "image/png"));
         assert!(matches_any_content_type(
             "application/octet-stream",
@@ -754,15 +826,28 @@ mod tests {
             "::",
         ] {
             let ip: IpAddr = blocked.parse().unwrap();
-            assert!(check_ip_allowed(ip, &strict).is_err(), "{blocked} must be blocked by default");
+            assert!(
+                check_ip_allowed(ip, &strict).is_err(),
+                "{blocked} must be blocked by default"
+            );
         }
-        for allowed in ["93.184.216.34", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946"] {
+        for allowed in [
+            "93.184.216.34",
+            "1.1.1.1",
+            "2606:2800:220:1:248:1893:25c8:1946",
+        ] {
             let ip: IpAddr = allowed.parse().unwrap();
-            assert!(check_ip_allowed(ip, &strict).is_ok(), "{allowed} must be allowed");
+            assert!(
+                check_ip_allowed(ip, &strict).is_ok(),
+                "{allowed} must be allowed"
+            );
         }
 
         // allow_loopback permits 127.0.0.1 & ::1 but STILL blocks metadata/RFC1918
-        let loopback = UpstreamHttpConfig { allow_loopback: true, ..Default::default() };
+        let loopback = UpstreamHttpConfig {
+            allow_loopback: true,
+            ..Default::default()
+        };
         assert!(check_ip_allowed("127.0.0.1".parse().unwrap(), &loopback).is_ok());
         assert!(check_ip_allowed("::1".parse().unwrap(), &loopback).is_ok());
         assert!(check_ip_allowed("::ffff:127.0.0.1".parse().unwrap(), &loopback).is_ok());
@@ -781,7 +866,8 @@ mod tests {
 
     #[test]
     fn fetch_file_url_matches_php_test() {
-        let dir = std::env::temp_dir().join(format!("upstream_fetcher_test_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("upstream_fetcher_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let asset = dir.join("tile.png");
         std::fs::write(&asset, b"tile bytes").unwrap();

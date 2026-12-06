@@ -91,7 +91,9 @@ impl FileLock {
                         if is_current_file(&file, path) {
                             LOCK_STATS.acquired.fetch_add(1, Ordering::Relaxed);
                             if waited {
-                                LOCK_STATS.acquired_after_wait.fetch_add(1, Ordering::Relaxed);
+                                LOCK_STATS
+                                    .acquired_after_wait
+                                    .fetch_add(1, Ordering::Relaxed);
                             }
                             return Ok(Some(FileLock { file: Some(file) }));
                         }
@@ -164,7 +166,10 @@ pub fn mkdirp(dir: &Path) -> io::Result<()> {
     match std::fs::create_dir_all(dir) {
         Ok(()) => Ok(()),
         Err(_) if dir.is_dir() => Ok(()),
-        Err(e) => Err(io::Error::new(e.kind(), format!("Directory \"{}\" was not created", dir.display()))),
+        Err(e) => Err(io::Error::new(
+            e.kind(),
+            format!("Directory \"{}\" was not created", dir.display()),
+        )),
     }
 }
 
@@ -181,7 +186,12 @@ pub fn touch(path: &Path) -> io::Result<()> {
     }
     let err = io::Error::last_os_error();
     if err.kind() == io::ErrorKind::NotFound {
-        OpenOptions::new().write(true).create(true).truncate(false).mode(0o666).open(path)?;
+        OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o666)
+            .open(path)?;
         return Ok(());
     }
     Err(err)
@@ -194,8 +204,14 @@ pub fn set_file_times(path: &Path, atime: i64, mtime: i64) -> io::Result<()> {
     let c = CString::new(path.as_os_str().as_bytes())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
     let times = [
-        libc::timespec { tv_sec: atime as libc::time_t, tv_nsec: 0 },
-        libc::timespec { tv_sec: mtime as libc::time_t, tv_nsec: 0 },
+        libc::timespec {
+            tv_sec: atime as libc::time_t,
+            tv_nsec: 0,
+        },
+        libc::timespec {
+            tv_sec: mtime as libc::time_t,
+            tv_nsec: 0,
+        },
     ];
     // SAFETY: valid C string and a 2-element timespec array.
     let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), times.as_ptr(), 0) };

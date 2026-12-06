@@ -8,11 +8,15 @@ pub const MAX_LATITUDE: f64 = 85.051129;
 
 pub fn assert_valid(z: i64, x: i64, y: i64) -> ProxyResult<()> {
     if !(0..=MAX_ZOOM).contains(&z) {
-        return Err(ProxyError::user(format!("Tile zoom \"{z}\" is out of range")));
+        return Err(ProxyError::user(format!(
+            "Tile zoom \"{z}\" is out of range"
+        )));
     }
     let max_index = (1i64 << z) - 1;
     if x < 0 || x > max_index || y < 0 || y > max_index {
-        return Err(ProxyError::user(format!("Tile \"{z}/{x}/{y}\" is out of range")));
+        return Err(ProxyError::user(format!(
+            "Tile \"{z}/{x}/{y}\" is out of range"
+        )));
     }
     Ok(())
 }
@@ -31,7 +35,9 @@ pub fn bbox3857(z: i64, x: i64, y: i64) -> ProxyResult<[f64; 4]> {
 pub fn meters_to_lon_lat(x: f64, y: f64) -> (f64, f64) {
     let lon = (x / ORIGIN_SHIFT) * 180.0;
     let lat = (y / ORIGIN_SHIFT) * 180.0;
-    let lat = (180.0 / std::f64::consts::PI) * ((2.0 * (lat * std::f64::consts::PI / 180.0).exp().atan()) - (std::f64::consts::PI / 2.0));
+    let lat = (180.0 / std::f64::consts::PI)
+        * ((2.0 * (lat * std::f64::consts::PI / 180.0).exp().atan())
+            - (std::f64::consts::PI / 2.0));
     (lon, lat)
 }
 
@@ -54,7 +60,10 @@ pub fn format_coord(v: f64) -> String {
 }
 
 pub fn format_bbox(b: &[f64; 4]) -> String {
-    b.iter().map(|v| format_coord(*v)).collect::<Vec<_>>().join(",")
+    b.iter()
+        .map(|v| format_coord(*v))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// PHP `(int)"…"` for a decimal-digit string (saturating like PHP_INT_MAX).
@@ -63,7 +72,13 @@ pub fn parse_coord(s: &str) -> i64 {
 }
 
 /// `WmsUrl::expandPlaceholders()`
-pub fn expand_placeholders(url: &str, z: &str, x: &str, y: &str, prefix: Option<&str>) -> ProxyResult<String> {
+pub fn expand_placeholders(
+    url: &str,
+    z: &str,
+    x: &str,
+    y: &str,
+    prefix: Option<&str>,
+) -> ProxyResult<String> {
     let mut url = url.to_string();
     if let Some(p) = prefix {
         url = url.replace("{prefix}", p);
@@ -75,7 +90,10 @@ pub fn expand_placeholders(url: &str, z: &str, x: &str, y: &str, prefix: Option<
     let (zi, xi, yi) = (parse_coord(z), parse_coord(x), parse_coord(y));
     let b3857 = format_bbox(&bbox3857(zi, xi, yi)?);
     let b4326 = format_bbox(&bbox4326(zi, xi, yi)?);
-    Ok(url.replace("{bbox3857}", &b3857).replace("{bbox4326}", &b4326).replace("{bbox}", &b3857))
+    Ok(url
+        .replace("{bbox3857}", &b3857)
+        .replace("{bbox4326}", &b4326)
+        .replace("{bbox}", &b3857))
 }
 
 #[cfg(test)]
@@ -96,10 +114,20 @@ mod tests {
     #[test]
     fn placeholders() {
         assert_eq!(
-            expand_placeholders("file:///t/{prefix}/{z}/{x}/{y}.png", "1", "0", "1", Some("ink")).unwrap(),
+            expand_placeholders(
+                "file:///t/{prefix}/{z}/{x}/{y}.png",
+                "1",
+                "0",
+                "1",
+                Some("ink")
+            )
+            .unwrap(),
             "file:///t/ink/1/0/1.png"
         );
-        assert_eq!(expand_placeholders("x/{prefix}/{z}", "3", "0", "0", None).unwrap(), "x/{prefix}/3");
+        assert_eq!(
+            expand_placeholders("x/{prefix}/{z}", "3", "0", "0", None).unwrap(),
+            "x/{prefix}/3"
+        );
         let u = expand_placeholders("w?BBOX={bbox}", "1", "0", "0", None).unwrap();
         assert_eq!(u, "w?BBOX=-20037508.342789243907,0,0,20037508.342789243907");
     }

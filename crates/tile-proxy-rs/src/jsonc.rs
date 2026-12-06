@@ -108,19 +108,31 @@ mod tests {
     fn mirrors_php_utils_test() {
         // tests/UtilsTest.php::testParseJsoncStringRemovesComments
         let jsonc = "{\n    // single line comment\n    \"key\": \"value\", /* block\n    comment */\n    \"another\": \"val\" // end of line comment\n}";
-        assert_eq!(parse(jsonc).unwrap(), json!({"key": "value", "another": "val"}));
+        assert_eq!(
+            parse(jsonc).unwrap(),
+            json!({"key": "value", "another": "val"})
+        );
     }
 
     #[test]
     fn invalid_json_and_non_object_root() {
-        assert!(matches!(parse("{ \"key\": invalid }"), Err(JsoncError::Json(_))));
-        assert!(matches!(parse("\"just a string\""), Err(JsoncError::NotAnObject)));
+        assert!(matches!(
+            parse("{ \"key\": invalid }"),
+            Err(JsoncError::Json(_))
+        ));
+        assert!(matches!(
+            parse("\"just a string\""),
+            Err(JsoncError::NotAnObject)
+        ));
     }
 
     #[test]
     fn urls_survive_because_colon_precedes_slashes() {
         let v = parse(r#"{"urls": ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"]}"#).unwrap();
-        assert_eq!(v["urls"][0], "https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+        assert_eq!(
+            v["urls"][0],
+            "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+        );
     }
 
     #[test]

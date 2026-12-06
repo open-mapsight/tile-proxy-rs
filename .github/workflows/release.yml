@@ -1,0 +1,248 @@
+name: Release
+
+# Builds static Linux amd64/arm64 binaries natively (no QEMU), generates a
+# CycloneDX SBOM, attests SLSA provenance + SBOM, publishes a GitHub Release,
+# and pushes a multi-arch GHCR Docker image (linux/amd64, linux/arm64) carrying
+# those exact binaries.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-binaries:
+    name: Build static binary (${{ matrix.arch }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            cc_env: CC_x86_64_unknown_linux_musl
+            sbom: true
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            cc_env: CC_aarch64_unknown_linux_musl
+            sbom: false
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install musl toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Build static musl binary
+        env:
+          TARGET: ${{ matrix.target }}
+          CC_ENV_NAME: ${{ matrix.cc_env }}
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          export "${CC_ENV_NAME}=musl-gcc"
+          cargo build --release --locked --bin tile-proxy-rs --target "$TARGET"
+
+      - name: Verify static binary
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          bin="target/${TARGET}/release/tile-proxy-rs"
+          ls -lh "$bin"
+          file "$bin"
+          if ldd "$bin" 2>&1 | grep -q '=>'; then
+            echo "error: expected statically linked binary" >&2
+            ldd "$bin" >&2
+            exit 1
+          fi
+          "$bin" --version
+
+      - name: Package release archive
+        env:
+          TAG: ${{ github.ref_name }}
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          stage="out/stage/tile-proxy-rs-${TAG}-linux-${ARCH}"
+          mkdir -p "$stage" "out/release" "out/bin/linux-${ARCH}"
+          cp "target/${TARGET}/release/tile-proxy-rs" "$stage/tile-proxy-rs"
+          cp "target/${TARGET}/release/tile-proxy-rs" "out/bin/linux-${ARCH}/tile-proxy-rs"
+          chmod 0755 "$stage/tile-proxy-rs" "out/bin/linux-${ARCH}/tile-proxy-rs"
+          cp LICENSE README.md "$stage/"
+          tar -C out/stage -czf "out/release/tile-proxy-rs-${TAG}-linux-${ARCH}.tar.gz" \
+            "tile-proxy-rs-${TAG}-linux-${ARCH}"
+
+      - name: Generate CycloneDX SBOM
+        if: matrix.sbom
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo install cargo-cyclonedx --version 0.5.10 --locked
+          cargo cyclonedx -q --format json --spec-version 1.6 \
+            --target "$TARGET" \
+            --manifest-path crates/tile-proxy-rs/Cargo.toml \
+            --override-filename "tile-proxy-rs.cargo.cdx"
+          mv "crates/tile-proxy-rs/tile-proxy-rs.cargo.cdx.json" \
+            "out/release/tile-proxy-rs.cargo.cdx.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: out/release/
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-linux-${{ matrix.arch }}
+          path: out/bin/linux-${{ matrix.arch }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  github-release:
+    name: Attest and publish GitHub Release
+    needs: build-binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-linux-*
+          merge-multiple: true
+          path: out/release
+
+      - name: Generate SHA256SUMS
+        run: |
+          (cd out/release && sha256sum tile-proxy-rs-*.tar.gz tile-proxy-rs-*.cdx.json > SHA256SUMS)
+          cat out/release/SHA256SUMS
+
+      - name: Attest SLSA build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            out/release/*.tar.gz
+            out/release/*.cdx.json
+            out/release/SHA256SUMS
+
+      - name: Attest CycloneDX SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: out/release/tile-proxy-rs-*.tar.gz
+          sbom-path: out/release/tile-proxy-rs.cargo.cdx.json
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > out/release-notes.md <<EOF
+          Static Linux binaries (\`amd64\` and \`arm64\`), CycloneDX SBOM, and multi-arch container image for **${TAG}**.
+
+          ### Docker (GHCR)
+          \`\`\`sh
+          docker pull ghcr.io/${GH_REPO,,}:${TAG}
+          \`\`\`
+
+          ### Verify provenance
+          \`\`\`sh
+          gh attestation verify tile-proxy-rs-${TAG}-linux-amd64.tar.gz --repo ${GH_REPO}
+          gh attestation verify oci://ghcr.io/${GH_REPO,,}:${TAG} --owner open-mapsight
+          \`\`\`
+
+          See [CHANGELOG.md](https://github.com/${GH_REPO}/blob/${TAG}/CHANGELOG.md) for details.
+          EOF
+          gh release create "$TAG" \
+            --verify-tag \
+            --title "$TAG" \
+            --notes-file out/release-notes.md \
+            out/release/*
+
+  docker:
+    name: Build and push multi-arch GHCR image
+    needs: build-binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary-linux-amd64
+          path: dist/linux-amd64
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary-linux-arm64
+          path: dist/linux-arm64
+
+      - name: Ensure binaries are executable
+        run: chmod 0755 dist/linux-amd64/tile-proxy-rs dist/linux-arm64/tile-proxy-rs
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f67a6c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/open-mapsight/tile-proxy-rs
+          flavor: |
+            latest=auto
+          tags: |
+            type=semver,pattern=v{{version}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: dist
+          file: docker/Dockerfile.release
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Attest OCI image build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/open-mapsight/tile-proxy-rs
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

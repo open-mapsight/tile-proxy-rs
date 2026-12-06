@@ -42,10 +42,22 @@ impl MapboxFixture {
             std::fs::create_dir_all(dir.path(sub)).unwrap();
         }
 
-        std::fs::write(dir.path("assets/tiles/12/2200/1340.pbf"), b"vector tile bytes").unwrap();
-        std::fs::write(dir.path("assets/sprites/city_sprite.json"), br#"{"sprite":true}"#).unwrap();
+        std::fs::write(
+            dir.path("assets/tiles/12/2200/1340.pbf"),
+            b"vector tile bytes",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path("assets/sprites/city_sprite.json"),
+            br#"{"sprite":true}"#,
+        )
+        .unwrap();
         std::fs::write(dir.path("assets/sprites/city_sprite.png"), b"png bytes").unwrap();
-        std::fs::write(dir.path("assets/fonts/Open Sans Regular/0-255.pbf"), b"glyph bytes").unwrap();
+        std::fs::write(
+            dir.path("assets/fonts/Open Sans Regular/0-255.pbf"),
+            b"glyph bytes",
+        )
+        .unwrap();
         std::fs::write(
             dir.path("assets/tilejson/source.json"),
             serde_json::to_vec(&json!({
@@ -123,7 +135,12 @@ impl MapboxFixture {
             }
         });
 
-        MapboxFixture { dir, asset_dir, cache_dir, cfg }
+        MapboxFixture {
+            dir,
+            asset_dir,
+            cache_dir,
+            cfg,
+        }
     }
 
     fn proxy_cfg(&self) -> ProxyConfig {
@@ -138,26 +155,62 @@ fn sha1_hex(s: &str) -> String {
 #[test]
 fn style_response_rewrites_urls_and_applies_transforms() {
     let f = MapboxFixture::new("mb_style");
-    let resp = mapbox::handle_request(&f.proxy_cfg(), "/map-assets/styles/city-default.json", now()).unwrap();
+    let resp = mapbox::handle_request(
+        &f.proxy_cfg(),
+        "/map-assets/styles/city-default.json",
+        now(),
+    )
+    .unwrap();
     assert_eq!(resp.mime_type.as_deref(), Some("application/json"));
     let style: Value = serde_json::from_slice(resp.body.as_ref().unwrap()).unwrap();
-    assert_eq!(style["sources"]["fromTileJson"]["url"], "/map-assets/tilejson/city-default/fromTileJson.json");
-    assert_eq!(style["sources"]["directTiles"]["tiles"], json!(["/map-assets/tiles/city-default/directTiles/0/{z}/{x}/{y}.pbf"]));
-    assert!(style["sprite"].as_str().unwrap().starts_with("/map-assets/sprites/city-default/"));
-    assert!(style["glyphs"].as_str().unwrap().starts_with("/map-assets/glyphs/city-default/"));
-    assert!(style["glyphs"].as_str().unwrap().ends_with("/{fontstack}/{range}.pbf"));
-    assert_eq!(style["metadata"]["mapsight:attribution"], "City map attribution, Darstellung verandert");
-    let ids: Vec<&str> = style["layers"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        style["sources"]["fromTileJson"]["url"],
+        "/map-assets/tilejson/city-default/fromTileJson.json"
+    );
+    assert_eq!(
+        style["sources"]["directTiles"]["tiles"],
+        json!(["/map-assets/tiles/city-default/directTiles/0/{z}/{x}/{y}.pbf"])
+    );
+    assert!(style["sprite"]
+        .as_str()
+        .unwrap()
+        .starts_with("/map-assets/sprites/city-default/"));
+    assert!(style["glyphs"]
+        .as_str()
+        .unwrap()
+        .starts_with("/map-assets/glyphs/city-default/"));
+    assert!(style["glyphs"]
+        .as_str()
+        .unwrap()
+        .ends_with("/{fontstack}/{range}.pbf"));
+    assert_eq!(
+        style["metadata"]["mapsight:attribution"],
+        "City map attribution, Darstellung verandert"
+    );
+    let ids: Vec<&str> = style["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].as_str().unwrap())
+        .collect();
     assert_eq!(ids, vec!["keep-layer", "Symbol_Keep"]);
 }
 
 #[test]
 fn tilejson_response_rewrites_tile_templates() {
     let f = MapboxFixture::new("mb_tj");
-    let resp = mapbox::handle_request(&f.proxy_cfg(), "/map-assets/tilejson/city-default/fromTileJson.json", now()).unwrap();
+    let resp = mapbox::handle_request(
+        &f.proxy_cfg(),
+        "/map-assets/tilejson/city-default/fromTileJson.json",
+        now(),
+    )
+    .unwrap();
     assert_eq!(resp.mime_type.as_deref(), Some("application/json"));
     let tj: Value = serde_json::from_slice(resp.body.as_ref().unwrap()).unwrap();
-    assert_eq!(tj["tiles"], json!(["/map-assets/tiles/city-default/fromTileJson/0/{z}/{x}/{y}.pbf"]));
+    assert_eq!(
+        tj["tiles"],
+        json!(["/map-assets/tiles/city-default/fromTileJson/0/{z}/{x}/{y}.pbf"])
+    );
     assert_eq!(tj["attribution"], "Source-specific attribution");
 }
 
@@ -178,9 +231,17 @@ fn font_metadata_overrides_upstream_and_unknown_fonts_stay_local() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(style["metadata"]["ol:webfonts"], "/map-assets/fonts/city-default/{font-family}/{fontweight}{-fontstyle}.css");
+    assert_eq!(
+        style["metadata"]["ol:webfonts"],
+        "/map-assets/fonts/city-default/{font-family}/{fontweight}{-fontstyle}.css"
+    );
 
-    let css = mapbox::handle_request(&cfg, "/map-assets/fonts/city-default/unknown-font/400.css", now()).unwrap();
+    let css = mapbox::handle_request(
+        &cfg,
+        "/map-assets/fonts/city-default/unknown-font/400.css",
+        now(),
+    )
+    .unwrap();
     assert_eq!(css.mime_type.as_deref(), Some("text/css"));
     assert_eq!(css.body.as_deref(), Some(&b""[..]));
 }
@@ -191,7 +252,10 @@ fn font_css_and_bytes_use_pinned_cached_assets_and_selected_subsets() {
     f.cfg["styles"]["city-default"]["webfonts"] = json!({
         "ubuntu": {"version": "5.2.8", "faces": {"600": "500"}, "subsets": ["latin", "latin-ext"]}
     });
-    f.cfg["styles"]["city-default"]["allowedHosts"].as_array_mut().unwrap().push(json!("cdn.jsdelivr.net"));
+    f.cfg["styles"]["city-default"]["allowedHosts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("cdn.jsdelivr.net"));
     f.cfg["styles"]["city-default"]["allowedPathPrefixes"]
         .as_array_mut()
         .unwrap()
@@ -205,7 +269,11 @@ fn font_css_and_bytes_use_pinned_cached_assets_and_selected_subsets() {
     }
     for (ty, file, body) in [
         ("font-css", "500.css", css.as_bytes()),
-        ("font", "files/ubuntu-latin-500-normal.woff2", b"font bytes".as_slice()),
+        (
+            "font",
+            "files/ubuntu-latin-500-normal.woff2",
+            b"font bytes".as_slice(),
+        ),
     ] {
         let dir = format!("{}/mapbox-style-proxy/city-default/{ty}", f.cache_dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -215,7 +283,8 @@ fn font_css_and_bytes_use_pinned_cached_assets_and_selected_subsets() {
 
     let cfg = f.proxy_cfg();
     let t = now();
-    let resp = mapbox::handle_request(&cfg, "/map-assets/fonts/city-default/ubuntu/600.css", t).unwrap();
+    let resp =
+        mapbox::handle_request(&cfg, "/map-assets/fonts/city-default/ubuntu/600.css", t).unwrap();
     let body = String::from_utf8(resp.body.unwrap()).unwrap();
     assert_eq!(body.matches("@font-face").count(), 2);
     assert_eq!(body.matches("font-weight: 600;").count(), 2);
@@ -225,22 +294,39 @@ fn font_css_and_bytes_use_pinned_cached_assets_and_selected_subsets() {
     assert!(!body.contains("greek"));
     assert!(!body.contains("format('woff')"));
 
-    let unconfigured = mapbox::handle_request(&cfg, "/map-assets/fonts/city-default/ubuntu/500.css", t).unwrap();
+    let unconfigured =
+        mapbox::handle_request(&cfg, "/map-assets/fonts/city-default/ubuntu/500.css", t).unwrap();
     assert_eq!(unconfigured.body.as_deref(), Some(&b""[..]));
 
-    let font = mapbox::handle_request(&cfg, "/map-assets/fonts/city-default/ubuntu/latin-600-normal.woff2", t).unwrap();
+    let font = mapbox::handle_request(
+        &cfg,
+        "/map-assets/fonts/city-default/ubuntu/latin-600-normal.woff2",
+        t,
+    )
+    .unwrap();
     assert_eq!(font.mime_type.as_deref(), Some("font/woff2"));
     assert_eq!(font.body.as_deref(), Some(&b"font bytes"[..]));
 
-    let err = mapbox::handle_request(&cfg, "/map-assets/fonts/city-default/ubuntu/greek-600-normal.woff2", t).unwrap_err();
+    let err = mapbox::handle_request(
+        &cfg,
+        "/map-assets/fonts/city-default/ubuntu/greek-600-normal.woff2",
+        t,
+    )
+    .unwrap_err();
     assert!(matches!(err, ProxyError::User(_)));
 }
 
 #[test]
 fn font_fetching_still_enforces_upstream_allow_list() {
     let mut f = MapboxFixture::new("mb_font_allow");
-    f.cfg["styles"]["city-default"]["webfonts"] = json!({"ubuntu": {"version": "5.2.8", "faces": ["400"]}});
-    let err = mapbox::handle_request(&f.proxy_cfg(), "/map-assets/fonts/city-default/ubuntu/400.css", now()).unwrap_err();
+    f.cfg["styles"]["city-default"]["webfonts"] =
+        json!({"ubuntu": {"version": "5.2.8", "faces": ["400"]}});
+    let err = mapbox::handle_request(
+        &f.proxy_cfg(),
+        "/map-assets/fonts/city-default/ubuntu/400.css",
+        now(),
+    )
+    .unwrap_err();
     assert_eq!(err, ProxyError::user("Upstream URL is not allowed"));
 }
 
@@ -250,7 +336,10 @@ fn italic_weight_alias_and_disabled_weight_are_independent() {
     f.cfg["styles"]["city-default"]["webfonts"] = json!({
         "ubuntu": {"version": "5.2.8", "faces": {"600-italic": "500-italic", "700": false}, "subsets": ["latin"]}
     });
-    f.cfg["styles"]["city-default"]["allowedHosts"].as_array_mut().unwrap().push(json!("cdn.jsdelivr.net"));
+    f.cfg["styles"]["city-default"]["allowedHosts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("cdn.jsdelivr.net"));
     f.cfg["styles"]["city-default"]["allowedPathPrefixes"]
         .as_array_mut()
         .unwrap()
@@ -259,7 +348,11 @@ fn italic_weight_alias_and_disabled_weight_are_independent() {
     let css = "@font-face {font-family: 'Ubuntu'; font-style: italic; font-weight: 500; src: url('./files/ubuntu-latin-500-italic.woff2') format('woff2'); unicode-range: U+0000-00FF;}";
     for (ty, file, body) in [
         ("font-css", "500-italic.css", css.as_bytes()),
-        ("font", "files/ubuntu-latin-500-italic.woff2", b"italic bytes".as_slice()),
+        (
+            "font",
+            "files/ubuntu-latin-500-italic.woff2",
+            b"italic bytes".as_slice(),
+        ),
     ] {
         let dir = format!("{}/mapbox-style-proxy/city-default/{ty}", f.cache_dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -269,17 +362,32 @@ fn italic_weight_alias_and_disabled_weight_are_independent() {
 
     let cfg = f.proxy_cfg();
     let t = now();
-    let resp = mapbox::handle_request(&cfg, "/map-assets/fonts/city-default/ubuntu/600-italic.css", t).unwrap();
+    let resp = mapbox::handle_request(
+        &cfg,
+        "/map-assets/fonts/city-default/ubuntu/600-italic.css",
+        t,
+    )
+    .unwrap();
     let body = String::from_utf8(resp.body.unwrap()).unwrap();
     assert!(body.contains("font-weight: 600;"));
     assert!(body.contains("font-style: italic;"));
     assert!(body.contains("/map-assets/fonts/city-default/ubuntu/latin-600-italic.woff2"));
 
-    let font = mapbox::handle_request(&cfg, "/map-assets/fonts/city-default/ubuntu/latin-600-italic.woff2", t).unwrap();
+    let font = mapbox::handle_request(
+        &cfg,
+        "/map-assets/fonts/city-default/ubuntu/latin-600-italic.woff2",
+        t,
+    )
+    .unwrap();
     assert_eq!(font.body.as_deref(), Some(&b"italic bytes"[..]));
 
     for variant in ["600", "700"] {
-        let r = mapbox::handle_request(&cfg, &format!("/map-assets/fonts/city-default/ubuntu/{variant}.css"), t).unwrap();
+        let r = mapbox::handle_request(
+            &cfg,
+            &format!("/map-assets/fonts/city-default/ubuntu/{variant}.css"),
+            t,
+        )
+        .unwrap();
         assert_eq!(r.body.as_deref(), Some(&b""[..]));
     }
 }
@@ -308,10 +416,16 @@ fn disabled_fonts_keep_local_metadata_and_cannot_fetch_assets() {
             style["metadata"]["ol:webfonts"],
             "/map-assets/fonts/city-default/{font-family}/{fontweight}{-fontstyle}.css"
         );
-        let css = mapbox::handle_request(&cfg, "/map-assets/fonts/city-default/ubuntu/700.css", t).unwrap();
+        let css = mapbox::handle_request(&cfg, "/map-assets/fonts/city-default/ubuntu/700.css", t)
+            .unwrap();
         assert_eq!(css.mime_type.as_deref(), Some("text/css"));
         assert_eq!(css.body.as_deref(), Some(&b""[..]));
-        let err = mapbox::handle_request(&cfg, "/map-assets/fonts/city-default/ubuntu/latin-700-normal.woff2", t).unwrap_err();
+        let err = mapbox::handle_request(
+            &cfg,
+            "/map-assets/fonts/city-default/ubuntu/latin-700-normal.woff2",
+            t,
+        )
+        .unwrap_err();
         assert_eq!(err, ProxyError::user("Font face is not configured"));
     }
 }
@@ -321,7 +435,8 @@ fn font_mapping_and_metadata_use_transformed_style_and_configured_base_path() {
     let mut f = MapboxFixture::new("mb_font_map");
     let path = f.dir.path("assets/styles/city.json");
     let mut upstream: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    upstream["metadata"] = json!({"custom": "retained", "ol:webfonts": "https://external.example/fonts.css"});
+    upstream["metadata"] =
+        json!({"custom": "retained", "ol:webfonts": "https://external.example/fonts.css"});
     upstream["layers"][5]["layout"] = json!({"text-font": ["Noto Sans Regular", "sans-serif"]});
     std::fs::write(&path, serde_json::to_vec(&upstream).unwrap()).unwrap();
 
@@ -332,16 +447,26 @@ fn font_mapping_and_metadata_use_transformed_style_and_configured_base_path() {
         .push(json!({"op": "mapFonts", "fonts": {"Noto Sans Regular": "Ubuntu Regular"}}));
 
     let style: Value = serde_json::from_slice(
-        mapbox::handle_request(&f.proxy_cfg(), "/assets/maps/styles/city-default.json", now())
-            .unwrap()
-            .body
-            .as_ref()
-            .unwrap(),
+        mapbox::handle_request(
+            &f.proxy_cfg(),
+            "/assets/maps/styles/city-default.json",
+            now(),
+        )
+        .unwrap()
+        .body
+        .as_ref()
+        .unwrap(),
     )
     .unwrap();
-    assert_eq!(style["metadata"]["ol:webfonts"], "/assets/maps/fonts/city-default/{font-family}/{fontweight}{-fontstyle}.css");
+    assert_eq!(
+        style["metadata"]["ol:webfonts"],
+        "/assets/maps/fonts/city-default/{font-family}/{fontweight}{-fontstyle}.css"
+    );
     assert_eq!(style["metadata"]["custom"], "retained");
-    assert_eq!(style["layers"][1]["layout"]["text-font"], json!(["Ubuntu Regular", "sans-serif"]));
+    assert_eq!(
+        style["layers"][1]["layout"]["text-font"],
+        json!(["Ubuntu Regular", "sans-serif"])
+    );
 }
 
 #[test]
@@ -368,10 +493,20 @@ fn vector_tile_sprite_glyph_bounds_and_disallowed_urls() {
             .unwrap(),
     )
     .unwrap();
-    let sj = mapbox::handle_request(&cfg, &format!("{}.json", style["sprite"].as_str().unwrap()), t).unwrap();
+    let sj = mapbox::handle_request(
+        &cfg,
+        &format!("{}.json", style["sprite"].as_str().unwrap()),
+        t,
+    )
+    .unwrap();
     assert_eq!(sj.mime_type.as_deref(), Some("application/json"));
     assert_eq!(sj.body.as_deref(), Some(&br#"{"sprite":true}"#[..]));
-    let sp = mapbox::handle_request(&cfg, &format!("{}.png", style["sprite"].as_str().unwrap()), t).unwrap();
+    let sp = mapbox::handle_request(
+        &cfg,
+        &format!("{}.png", style["sprite"].as_str().unwrap()),
+        t,
+    )
+    .unwrap();
     assert_eq!(sp.mime_type.as_deref(), Some("image/png"));
     assert_eq!(sp.body.as_deref(), Some(&b"png bytes"[..]));
     let gpath = style["glyphs"]
@@ -387,14 +522,20 @@ fn vector_tile_sprite_glyph_bounds_and_disallowed_urls() {
     f.cfg["styles"]["city-default"]["tileBounds"] = json!([10.50, 52.25, 10.55, 52.28]);
     let bcfg = f.proxy_cfg();
     let out_err = mapbox::handle_request(&bcfg, p, t).unwrap_err();
-    assert!(out_err.to_string().contains("outside the configured tileBounds"));
+    assert!(out_err
+        .to_string()
+        .contains("outside the configured tileBounds"));
 
     let tj: Value = serde_json::from_slice(
-        mapbox::handle_request(&bcfg, "/map-assets/tilejson/city-default/fromTileJson.json", t)
-            .unwrap()
-            .body
-            .as_ref()
-            .unwrap(),
+        mapbox::handle_request(
+            &bcfg,
+            "/map-assets/tilejson/city-default/fromTileJson.json",
+            t,
+        )
+        .unwrap()
+        .body
+        .as_ref()
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(tj["bounds"], json!([10.50, 52.25, 10.55, 52.28]));
@@ -407,13 +548,23 @@ fn vector_tile_sprite_glyph_bounds_and_disallowed_urls() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(st_b["sources"]["directTiles"]["bounds"], json!([10.50, 52.25, 10.55, 52.28]));
+    assert_eq!(
+        st_b["sources"]["directTiles"]["bounds"],
+        json!([10.50, 52.25, 10.55, 52.28])
+    );
     assert!(st_b["sources"]["fromTileJson"].get("bounds").is_none());
 
     // Intersecting tile succeeds
     let tb = xyz::bbox4326(12, 2200, 1340).unwrap();
-    f.cfg["styles"]["city-default"]["tileBounds"] = json!([tb[0] + 0.001, tb[1] + 0.001, tb[2] - 0.001, tb[3] - 0.001]);
-    assert_eq!(mapbox::handle_request(&f.proxy_cfg(), p, t).unwrap().body.as_deref(), Some(&b"vector tile bytes"[..]));
+    f.cfg["styles"]["city-default"]["tileBounds"] =
+        json!([tb[0] + 0.001, tb[1] + 0.001, tb[2] - 0.001, tb[3] - 0.001]);
+    assert_eq!(
+        mapbox::handle_request(&f.proxy_cfg(), p, t)
+            .unwrap()
+            .body
+            .as_deref(),
+        Some(&b"vector tile bytes"[..])
+    );
 
     // Malformed tileBounds → 500
     f.cfg["styles"]["city-default"]["tileBounds"] = json!([10.55, 52.25, 10.50, 52.28]);
@@ -422,7 +573,12 @@ fn vector_tile_sprite_glyph_bounds_and_disallowed_urls() {
     assert!(cfg_err.to_string().contains("Invalid tileBounds"));
 
     // Out-of-range zoom → 400
-    let z_err = mapbox::handle_request(&cfg, "/map-assets/tiles/city-default/directTiles/0/31/0/0.pbf", t).unwrap_err();
+    let z_err = mapbox::handle_request(
+        &cfg,
+        "/map-assets/tiles/city-default/directTiles/0/31/0/0.pbf",
+        t,
+    )
+    .unwrap_err();
     assert_eq!(z_err.status(), 400);
     assert!(z_err.to_string().contains("out of range"));
 
@@ -446,7 +602,8 @@ fn vector_tile_sprite_glyph_bounds_and_disallowed_urls() {
         .push(json!(format!("{}/", f.asset_dir)));
     blocked_style.as_object_mut().unwrap().remove("tileBounds");
     f.cfg["styles"]["blocked"] = blocked_style;
-    let b_err = mapbox::handle_request(&f.proxy_cfg(), "/map-assets/styles/blocked.json", t).unwrap_err();
+    let b_err =
+        mapbox::handle_request(&f.proxy_cfg(), "/map-assets/styles/blocked.json", t).unwrap_err();
     assert_eq!(b_err, ProxyError::user("Upstream URL is not allowed"));
 }
 
@@ -460,7 +617,11 @@ struct HttpMapboxState {
 
 #[test]
 fn http_mapbox_full_flow_style_tilejson_tiles_sprites_glyphs_and_redirects() {
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let st = Arc::new(HttpMapboxState {
         style_hits: AtomicUsize::new(0),
         tile_hits: AtomicUsize::new(0),
@@ -541,7 +702,9 @@ fn http_mapbox_full_flow_style_tilejson_tiles_sprites_glyphs_and_redirects() {
         )
         .with_state(st.clone());
 
-    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
     rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
 
@@ -566,24 +729,45 @@ fn http_mapbox_full_flow_style_tilejson_tiles_sprites_glyphs_and_redirects() {
     }))
     .unwrap();
 
-    let opts = MapboxOptions { allow_loopback_upstream: true };
+    let opts = MapboxOptions {
+        allow_loopback_upstream: true,
+    };
     let t = now();
 
     // 1. Style JSON (transforms + layer merge + URL rewrites)
-    let style_resp = mapbox::handle_request_with_options(&cfg, "/map-assets/styles/city.json", t, opts).unwrap();
+    let style_resp =
+        mapbox::handle_request_with_options(&cfg, "/map-assets/styles/city.json", t, opts).unwrap();
     assert_eq!(style_resp.mime_type.as_deref(), Some("application/json"));
     let style: Value = serde_json::from_slice(style_resp.body.as_ref().unwrap()).unwrap();
-    assert_eq!(style["sources"]["smarttiles"]["url"], "/map-assets/tilejson/city/smarttiles.json");
-    assert_eq!(style["metadata"]["mapsight:attribution"], "HTTP Style Attribution");
+    assert_eq!(
+        style["sources"]["smarttiles"]["url"],
+        "/map-assets/tilejson/city/smarttiles.json"
+    );
+    assert_eq!(
+        style["metadata"]["mapsight:attribution"],
+        "HTTP Style Attribution"
+    );
     // road_a + road_b merged into 1 layer, remove_me removed
     assert_eq!(style["layers"].as_array().unwrap().len(), 1);
-    assert_eq!(style["layers"][0]["metadata"]["mapsight:merged-layer-ids"], json!(["road_a", "road_b"]));
+    assert_eq!(
+        style["layers"][0]["metadata"]["mapsight:merged-layer-ids"],
+        json!(["road_a", "road_b"])
+    );
     assert_eq!(st.style_hits.load(Ordering::SeqCst), 1);
 
     // 2. TileJSON
-    let tj_resp = mapbox::handle_request_with_options(&cfg, "/map-assets/tilejson/city/smarttiles.json", t, opts).unwrap();
+    let tj_resp = mapbox::handle_request_with_options(
+        &cfg,
+        "/map-assets/tilejson/city/smarttiles.json",
+        t,
+        opts,
+    )
+    .unwrap();
     let tj: Value = serde_json::from_slice(tj_resp.body.as_ref().unwrap()).unwrap();
-    assert_eq!(tj["tiles"], json!(["/map-assets/tiles/city/smarttiles/0/{z}/{x}/{y}.pbf"]));
+    assert_eq!(
+        tj["tiles"],
+        json!(["/map-assets/tiles/city/smarttiles/0/{z}/{x}/{y}.pbf"])
+    );
     assert_eq!(tj["attribution"], "HTTP Attribution");
     // Style came from cache!
     assert_eq!(st.style_hits.load(Ordering::SeqCst), 1);
@@ -607,12 +791,28 @@ fn http_mapbox_full_flow_style_tilejson_tiles_sprites_glyphs_and_redirects() {
     for h in handles {
         h.join().unwrap();
     }
-    assert_eq!(st.tile_hits.load(Ordering::SeqCst), 1, "8 concurrent cold tile misses must fetch once");
+    assert_eq!(
+        st.tile_hits.load(Ordering::SeqCst),
+        1,
+        "8 concurrent cold tile misses must fetch once"
+    );
 
     // 4. Sprites (.json and .png)
-    let sj = mapbox::handle_request_with_options(&cfg, &format!("{}.json", style["sprite"].as_str().unwrap()), t, opts).unwrap();
+    let sj = mapbox::handle_request_with_options(
+        &cfg,
+        &format!("{}.json", style["sprite"].as_str().unwrap()),
+        t,
+        opts,
+    )
+    .unwrap();
     assert_eq!(sj.body.as_deref(), Some(&br#"{"ok":1}"#[..]));
-    let sp = mapbox::handle_request_with_options(&cfg, &format!("{}.png", style["sprite"].as_str().unwrap()), t, opts).unwrap();
+    let sp = mapbox::handle_request_with_options(
+        &cfg,
+        &format!("{}.png", style["sprite"].as_str().unwrap()),
+        t,
+        opts,
+    )
+    .unwrap();
     assert_eq!(sp.body.as_deref(), Some(&b"sprite-png"[..]));
 
     // 5. Glyph with omitted Content-Type allowed via laxContentTypes: ["application/octet-stream", ""]
@@ -637,5 +837,8 @@ fn http_mapbox_full_flow_style_tilejson_tiles_sprites_glyphs_and_redirects() {
         opts,
     )
     .unwrap_err();
-    assert_eq!(redir_err, ProxyError::user("Could not fetch upstream map asset"));
+    assert_eq!(
+        redir_err,
+        ProxyError::user("Could not fetch upstream map asset")
+    );
 }

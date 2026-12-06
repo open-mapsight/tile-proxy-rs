@@ -15,17 +15,20 @@ pub struct FontConfig {
 
 fn is_valid_variant(s: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^[1-9]00(?:-italic)?\z").unwrap()).is_match(s)
+    RE.get_or_init(|| Regex::new(r"^[1-9]00(?:-italic)?\z").unwrap())
+        .is_match(s)
 }
 
 fn is_valid_version(s: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^\d+\.\d+\.\d+\z").unwrap()).is_match(s)
+    RE.get_or_init(|| Regex::new(r"^\d+\.\d+\.\d+\z").unwrap())
+        .is_match(s)
 }
 
 fn is_valid_subset(s: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^[a-z]+(?:-[a-z]+)*\z").unwrap()).is_match(s)
+    RE.get_or_init(|| Regex::new(r"^[a-z]+(?:-[a-z]+)*\z").unwrap())
+        .is_match(s)
 }
 
 /// `FontsourceFonts::configuration()`
@@ -39,7 +42,11 @@ pub fn configuration(
         Some(Value::Bool(false)) => return Ok(None),
         Some(Value::Array(a)) if a.is_empty() => return Ok(None),
         Some(Value::Object(m)) => m,
-        _ => return Err(ProxyError::runtime("webfonts requires a font configuration map or false")),
+        _ => {
+            return Err(ProxyError::runtime(
+                "webfonts requires a font configuration map or false",
+            ))
+        }
     };
 
     let font = match webfonts.get(family) {
@@ -87,12 +94,19 @@ pub fn configuration(
         _ => return Err(ProxyError::runtime("Fontsource requires non-empty subsets")),
     };
 
-    Ok(Some(FontConfig { version, variant: upstream_variant, subsets }))
+    Ok(Some(FontConfig {
+        version,
+        variant: upstream_variant,
+        subsets,
+    }))
 }
 
 /// `FontsourceFonts::baseUrl()`
 pub fn base_url(family: &str, font: &FontConfig) -> String {
-    format!("https://cdn.jsdelivr.net/npm/@fontsource/{family}@{}", font.version)
+    format!(
+        "https://cdn.jsdelivr.net/npm/@fontsource/{family}@{}",
+        font.version
+    )
 }
 
 /// `FontsourceFonts::rewriteCss()`
@@ -114,18 +128,30 @@ pub fn rewrite_css(
     let style_re = STYLE_RE.get_or_init(|| Regex::new(r"font-style\s*:[^;]*;").unwrap());
 
     let weight = &variant[..3.min(variant.len())];
-    let style = if variant.ends_with("-italic") { "italic" } else { "normal" };
+    let style = if variant.ends_with("-italic") {
+        "italic"
+    } else {
+        "normal"
+    };
     let upstream_weight = &font.variant[..3.min(font.variant.len())];
-    let upstream_style = if font.variant.ends_with("-italic") { "italic" } else { "normal" };
+    let upstream_style = if font.variant.ends_with("-italic") {
+        "italic"
+    } else {
+        "normal"
+    };
 
-    let blocks: Vec<&str> = block_re.captures_iter(css).filter_map(|c| c.get(1).map(|m| m.as_str())).collect();
+    let blocks: Vec<&str> = block_re
+        .captures_iter(css)
+        .filter_map(|c| c.get(1).map(|m| m.as_str()))
+        .collect();
     let mut result = String::new();
 
     for subset in &font.subsets {
         let filename = format!("{family}-{subset}-{upstream_weight}-{upstream_style}.woff2");
         let esc = regex::escape(&filename);
         // Equivalent to PHP `url\(\s*(['"]?)\./files/{filename}\1\s*\)`
-        let url_pat = format!(r#"url\(\s*(?:'\./files/{esc}'|"\./files/{esc}"|\./files/{esc})\s*\)"#);
+        let url_pat =
+            format!(r#"url\(\s*(?:'\./files/{esc}'|"\./files/{esc}"|\./files/{esc})\s*\)"#);
         let url_re = Regex::new(&url_pat).map_err(|e| ProxyError::runtime(e.to_string()))?;
 
         let mut found = false;
@@ -133,7 +159,9 @@ pub fn rewrite_css(
             if !url_re.is_match(block) {
                 continue;
             }
-            let src = format!("src: url('{public_path}/{subset}-{weight}-{style}.woff2') format('woff2');");
+            let src = format!(
+                "src: url('{public_path}/{subset}-{weight}-{style}.woff2') format('woff2');"
+            );
             let b1 = src_re.replace_all(block, regex::NoExpand(src.as_str()));
             let weight_decl = format!("font-weight: {weight};");
             let b2 = weight_re.replace_all(&b1, regex::NoExpand(weight_decl.as_str()));
@@ -146,7 +174,9 @@ pub fn rewrite_css(
             break;
         }
         if !found {
-            return Err(ProxyError::runtime(format!("Configured Fontsource subset is missing: {subset}")));
+            return Err(ProxyError::runtime(format!(
+                "Configured Fontsource subset is missing: {subset}"
+            )));
         }
     }
 

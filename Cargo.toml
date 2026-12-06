@@ -6,6 +6,7 @@ members = ["crates/tile-proxy-rs", "crates/tile-bench"]
 edition = "2021"
 version = "0.1.0"
 license = "MIT"
+repository = "https://github.com/open-mapsight/tile-proxy-rs"
 publish = false
 
 [profile.release]
@@ -13,3 +14,4 @@ opt-level = 3
 debug = 0
 codegen-units = 4
 lto = "thin"
+strip = true

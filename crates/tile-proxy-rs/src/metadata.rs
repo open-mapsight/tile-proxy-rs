@@ -21,7 +21,12 @@ pub struct Metadata {
 
 impl Metadata {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Metadata { path: path.into(), data: None, dirty: false, loads: 0 }
+        Metadata {
+            path: path.into(),
+            data: None,
+            dirty: false,
+            loads: 0,
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -42,7 +47,10 @@ impl Metadata {
                 Ok(Value::Object(m)) => m,
                 Ok(Value::Array(a)) => {
                     // PHP lists are arrays too; keep their integer keys.
-                    a.into_iter().enumerate().map(|(i, v)| (i.to_string(), v)).collect()
+                    a.into_iter()
+                        .enumerate()
+                        .map(|(i, v)| (i.to_string(), v))
+                        .collect()
                 }
                 _ => Map::new(),
             },
@@ -130,7 +138,10 @@ mod tests {
         let base = Scope::root();
         let src = base.child("basemap");
         assert_eq!(src.key("last4xx"), "|basemap|last4xx");
-        assert_eq!(src.child("overlay").key("last5xx"), "|basemap|overlay|last5xx");
+        assert_eq!(
+            src.child("overlay").key("last5xx"),
+            "|basemap|overlay|last5xx"
+        );
     }
 
     #[test]
@@ -143,10 +154,17 @@ mod tests {
         let s = Scope::root().child("src");
         assert_eq!(s.get_int(&mut m, "last4xx"), None);
         m.save().unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"", "clean metadata must not be rewritten");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"",
+            "clean metadata must not be rewritten"
+        );
         s.set_int(&mut m, "last4xx", 1793577600);
         m.save().unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"|src|last4xx":1793577600}"#);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{"|src|last4xx":1793577600}"#
+        );
         let mut again = Metadata::new(&path);
         assert_eq!(s.get_int(&mut again, "last4xx"), Some(1793577600));
         std::fs::write(&path, b"{not json").unwrap();

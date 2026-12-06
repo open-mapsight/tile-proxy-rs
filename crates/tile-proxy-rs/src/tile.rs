@@ -69,10 +69,9 @@ pub fn get_req_args(cfg: &ProxyConfig, query: &[(String, String)]) -> ProxyResul
     let mut prefix: Option<String> = cfg.default_prefix.clone();
     if let Some(arg) = &cfg.prefix_arg_name {
         if let Some(value) = php::query_get(query, arg).filter(|v| !(v.is_empty() || *v == "0")) {
-            let allowed = cfg
-                .allowed_prefixes
-                .as_ref()
-                .ok_or_else(|| ProxyError::runtime("prefixArgName is defined, but allowedPrefixes is not"))?;
+            let allowed = cfg.allowed_prefixes.as_ref().ok_or_else(|| {
+                ProxyError::runtime("prefixArgName is defined, but allowedPrefixes is not")
+            })?;
             if !allowed.iter().any(|p| p.as_str() == Some(value)) {
                 return Err(ProxyError::user(format!("Prefix \"{value}\" not allowed")));
             }
@@ -86,7 +85,12 @@ pub fn get_req_args(cfg: &ProxyConfig, query: &[(String, String)]) -> ProxyResul
         }
         Ok(v.to_string())
     };
-    Ok(ReqArgs { x: get("x")?, y: get("y")?, z: get("z")?, prefix })
+    Ok(ReqArgs {
+        x: get("x")?,
+        y: get("y")?,
+        z: get("z")?,
+        prefix,
+    })
 }
 
 /// `Base::getCachePath()`
@@ -152,7 +156,12 @@ impl TileService {
         c
     }
 
-    pub fn handle(&self, query: &[(String, String)], if_modified_since: Option<&str>, now: i64) -> ProxyResult<TileResponse> {
+    pub fn handle(
+        &self,
+        query: &[(String, String)],
+        if_modified_since: Option<&str>,
+        now: i64,
+    ) -> ProxyResult<TileResponse> {
         self.stats.requests.fetch_add(1, Ordering::Relaxed);
         let args = get_req_args(&self.cfg, query)?;
         let cache_path = get_cache_path(&self.cfg, &args);
@@ -163,7 +172,9 @@ impl TileService {
                     return Ok(resp);
                 }
                 Err(_) => {
-                    self.stats.lockfree_fallbacks.fetch_add(1, Ordering::Relaxed);
+                    self.stats
+                        .lockfree_fallbacks
+                        .fetch_add(1, Ordering::Relaxed);
                 }
             }
         }
@@ -171,7 +182,13 @@ impl TileService {
     }
 
     /// PHP-equivalent path.
-    pub fn handle_locked(&self, args: &ReqArgs, cache_path: &str, ims: Option<&str>, now: i64) -> ProxyResult<TileResponse> {
+    pub fn handle_locked(
+        &self,
+        args: &ReqArgs,
+        cache_path: &str,
+        ims: Option<&str>,
+        now: i64,
+    ) -> ProxyResult<TileResponse> {
         self.stats.locked_runs.fetch_add(1, Ordering::Relaxed);
         let meta_path = metadata_path(cache_path);
         let lock = FileLock::acquire(Path::new(&meta_path), self.cfg.cache_lock_timeout, true)
@@ -187,24 +204,37 @@ impl TileService {
         let mut ctx = self.ctx(now, false);
         let ops = self.ops();
         let result = (|| {
-            let mut res = run_pipeline(&ops, args, cache_path, &Scope::root(), &mut meta, &mut ctx)?;
+            let mut res =
+                run_pipeline(&ops, args, cache_path, &Scope::root(), &mut meta, &mut ctx)?;
             if let Some(f) = res.failure.take() {
                 return Err(f);
             }
             res.checkpoint_cache(&ctx)?;
-            meta.save().map_err(|e| ProxyError::runtime(e.to_string()))?;
-            lock::touch(Path::new(&meta_path))
-                .map_err(|_| ProxyError::runtime(format!("Could not update cache access time \"{meta_path}\"")))?;
+            meta.save()
+                .map_err(|e| ProxyError::runtime(e.to_string()))?;
+            lock::touch(Path::new(&meta_path)).map_err(|_| {
+                ProxyError::runtime(format!(
+                    "Could not update cache access time \"{meta_path}\""
+                ))
+            })?;
             self.stats.touches.fetch_add(1, Ordering::Relaxed);
             Ok(build_tile_response(&mut res, ims))
         })();
-        self.stats.upstream_fetches.fetch_add(ctx.fetches as u64, Ordering::Relaxed);
+        self.stats
+            .upstream_fetches
+            .fetch_add(ctx.fetches as u64, Ordering::Relaxed);
         drop(lock); // released on success and on failure, like `finally`
         result
     }
 
     /// Optimistic read-only path (no flock, no touch).
-    pub fn handle_lock_free(&self, args: &ReqArgs, cache_path: &str, ims: Option<&str>, now: i64) -> ProxyResult<TileResponse> {
+    pub fn handle_lock_free(
+        &self,
+        args: &ReqArgs,
+        cache_path: &str,
+        ims: Option<&str>,
+        now: i64,
+    ) -> ProxyResult<TileResponse> {
         let mut meta = Metadata::new(metadata_path(cache_path));
         let mut ctx = self.ctx(now, true);
         let ops = self.ops();
@@ -227,15 +257,21 @@ mod tests {
 
     #[test]
     fn req_args_and_cache_path() {
-        let c = cfg(r#"{"cacheServerPath": "/c", "defaultPrefix": "default", "prefixArgName": "prefix",
-                       "allowedPrefixes": ["default", "style-a"], "ops": [{}]}"#);
+        let c = cfg(
+            r#"{"cacheServerPath": "/c", "defaultPrefix": "default", "prefixArgName": "prefix",
+                       "allowedPrefixes": ["default", "style-a"], "ops": [{}]}"#,
+        );
         let q = php::parse_query("x=0&y=0&z=1&prefix=style-a");
         let a = get_req_args(&c, &q).unwrap();
         assert_eq!(get_cache_path(&c, &a), "/c/style-a/1/0/0");
         let a = get_req_args(&c, &php::parse_query("x=0&y=0&z=1")).unwrap();
         assert_eq!(a.prefix.as_deref(), Some("default"));
         let a = get_req_args(&c, &php::parse_query("x=0&y=0&z=1&prefix=0")).unwrap();
-        assert_eq!(a.prefix.as_deref(), Some("default"), "PHP empty('0') falls back to defaultPrefix");
+        assert_eq!(
+            a.prefix.as_deref(),
+            Some("default"),
+            "PHP empty('0') falls back to defaultPrefix"
+        );
         assert_eq!(
             get_req_args(&c, &php::parse_query("x=0&y=0&z=1&prefix=unknown")).unwrap_err(),
             ProxyError::user("Prefix \"unknown\" not allowed")

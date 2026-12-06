@@ -20,6 +20,11 @@ USAGE:
   tile-proxy-rs apply-ops --ops OPS.json --in IN.png --out OUT.png
   tile-proxy-rs synth --z Z --x X --y Y --out OUT.png [--ops OPS.json]
   tile-proxy-rs golden --out golden.json [--png-dir DIR]
+  tile-proxy-rs --version
+
+ENVIRONMENT:
+  TILE_PROXY_CONFIG          fallback for `serve --config`
+  TILE_PROXY_LISTEN          fallback for `serve --listen` (default 127.0.0.1:8080)
 
 MODES:
   default                    PHP-equivalent: per-tile flock + metadata read + touch() on every request
@@ -78,22 +83,48 @@ fn read_ops(path_or_json: &str) -> Result<Vec<serde_json::Value>, String> {
 fn run(args: Args) -> Result<(), String> {
     match args.positional(0).map(String::as_str) {
         Some("serve") => {
-            let cfg_path = args.req("--config")?;
-            let cfg = ProxyConfig::from_file(&PathBuf::from(&cfg_path)).map_err(|e| e.to_string())?;
+            let cfg_path = args
+                .value("--config")
+                .or_else(|| {
+                    std::env::var("TILE_PROXY_CONFIG")
+                        .ok()
+                        .filter(|v| !v.is_empty())
+                })
+                .ok_or_else(|| "missing --config".to_string())?;
+            let cfg =
+                ProxyConfig::from_file(&PathBuf::from(&cfg_path)).map_err(|e| e.to_string())?;
             let opts = ServerOptions {
-                mode: if args.flag("--no-atime-lock") { LockMode::LockFree } else { LockMode::Locked },
+                mode: if args.flag("--no-atime-lock") {
+                    LockMode::LockFree
+                } else {
+                    LockMode::Locked
+                },
                 etag: args.flag("--etag"),
                 allow_rust_ops: args.flag("--allow-rust-ops"),
                 allow_loopback_upstream: args.flag("--allow-loopback-upstream"),
                 admin_path: args.value("--admin-path"),
             };
-            let listen = args.value("--listen").unwrap_or_else(|| "127.0.0.1:8080".into());
+            let listen = args
+                .value("--listen")
+                .or_else(|| {
+                    std::env::var("TILE_PROXY_LISTEN")
+                        .ok()
+                        .filter(|v| !v.is_empty())
+                })
+                .unwrap_or_else(|| "127.0.0.1:8080".into());
             let workers: usize = args
                 .value("--workers")
                 .map(|w| w.parse().map_err(|_| "bad --workers".to_string()))
                 .transpose()?
-                .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get().min(4)).unwrap_or(2));
-            let blocking: usize = args.value("--blocking-threads").and_then(|v| v.parse().ok()).unwrap_or(128);
+                .unwrap_or_else(|| {
+                    std::thread::available_parallelism()
+                        .map(|n| n.get().min(4))
+                        .unwrap_or(2)
+                });
+            let blocking: usize = args
+                .value("--blocking-threads")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(128);
             eprintln!(
                 "tile-proxy-rs: mode={} etag={} rust-ops={} workers={} blocking-threads={} config={}",
                 opts.mode.as_str(),
@@ -110,27 +141,53 @@ fn run(args: Args) -> Result<(), String> {
                 .enable_all()
                 .build()
                 .map_err(|e| e.to_string())?;
-            rt.block_on(server::serve(app, &listen)).map_err(|e| e.to_string())
+            rt.block_on(server::serve(app, &listen))
+                .map_err(|e| e.to_string())
         }
         Some("check-config") => {
-            let p = args.positional(1).cloned().or_else(|| args.value("--config")).ok_or("missing config path")?;
+            let p = args
+                .positional(1)
+                .cloned()
+                .or_else(|| args.value("--config"))
+                .ok_or("missing config path")?;
             let cfg = ProxyConfig::from_file(&PathBuf::from(&p)).map_err(|e| e.to_string())?;
             let ops = cfg.ops();
             println!("config OK: {p}");
-            println!("  cacheServerPath   {}", cfg.cache_server_path.as_deref().unwrap_or("-"));
+            println!(
+                "  cacheServerPath   {}",
+                cfg.cache_server_path.as_deref().unwrap_or("-")
+            );
             println!("  cacheLockTimeout  {}s", cfg.cache_lock_timeout);
             println!("  raster ops        {}", ops.len());
             for (i, op) in ops.iter().enumerate() {
                 let name = op.get("op").and_then(|v| v.as_str()).unwrap_or("src");
-                let ext = if ops::is_rust_extension(name) { "  [Rust extension: PHP rejects]" } else { "" };
+                let ext = if ops::is_rust_extension(name) {
+                    "  [Rust extension: PHP rejects]"
+                } else {
+                    ""
+                };
                 println!("    #{i} {name}{ext}");
             }
-            println!("  styles            {}", cfg.get("styles").and_then(|s| s.as_object()).map(|o| o.len()).unwrap_or(0));
-            println!("  mapAssetBasePath  {}", if cfg.map_asset_base_path.is_empty() { "-" } else { &cfg.map_asset_base_path });
+            println!(
+                "  styles            {}",
+                cfg.get("styles")
+                    .and_then(|s| s.as_object())
+                    .map(|o| o.len())
+                    .unwrap_or(0)
+            );
+            println!(
+                "  mapAssetBasePath  {}",
+                if cfg.map_asset_base_path.is_empty() {
+                    "-"
+                } else {
+                    &cfg.map_asset_base_path
+                }
+            );
             Ok(())
         }
         Some("cache-path") => {
-            let cfg = ProxyConfig::from_file(&PathBuf::from(args.req("--config")?)).map_err(|e| e.to_string())?;
+            let cfg = ProxyConfig::from_file(&PathBuf::from(args.req("--config")?))
+                .map_err(|e| e.to_string())?;
             let q = php::parse_query(&args.req("--query")?);
             let a = get_req_args(&cfg, &q).map_err(|e| e.to_string())?;
             let p = get_cache_path(&cfg, &a);
@@ -148,12 +205,22 @@ fn run(args: Args) -> Result<(), String> {
             Ok(())
         }
         Some("synth") => {
-            let p = |n: &str| -> Result<u32, String> { args.req(n)?.parse().map_err(|_| format!("bad {n}")) };
+            let p = |n: &str| -> Result<u32, String> {
+                args.req(n)?.parse().map_err(|_| format!("bad {n}"))
+            };
             let mut img = synth::render_tile(p("--z")?, p("--x")?, p("--y")?);
             if let Some(o) = args.value("--ops") {
                 ops::apply_op_list(&mut img, &read_ops(&o)?)?;
             }
-            let bytes = if img.px.iter().all(|&px| tile_proxy_rs::raster::gd::alpha(px) == 0) { img.to_png_rgb() } else { img.to_png() };
+            let bytes = if img
+                .px
+                .iter()
+                .all(|&px| tile_proxy_rs::raster::gd::alpha(px) == 0)
+            {
+                img.to_png_rgb()
+            } else {
+                img.to_png()
+            };
             std::fs::write(args.req("--out")?, bytes).map_err(|e| e.to_string())?;
             println!("rgbaSha256 {}", sha256::hex_digest(&img.to_rgba8()));
             Ok(())
@@ -164,7 +231,8 @@ fn run(args: Args) -> Result<(), String> {
             if let Some(dir) = PathBuf::from(&out).parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
-            std::fs::write(&out, serde_json::to_string_pretty(&g).unwrap()).map_err(|e| e.to_string())?;
+            std::fs::write(&out, serde_json::to_string_pretty(&g).unwrap())
+                .map_err(|e| e.to_string())?;
             if let Some(dir) = args.value("--png-dir") {
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                 let tiles = golden::golden_tiles();
@@ -172,10 +240,14 @@ fn run(args: Args) -> Result<(), String> {
                     let (z, x, y) = tiles[idx];
                     let mut img = synth::render_tile(z, x, y);
                     ops::apply_op_list(&mut img, list.as_array().unwrap())?;
-                    std::fs::write(format!("{dir}/{name}.png"), img.to_png()).map_err(|e| e.to_string())?;
+                    std::fs::write(format!("{dir}/{name}.png"), img.to_png())
+                        .map_err(|e| e.to_string())?;
                 }
             }
-            println!("wrote {out} ({} cases)", g["cases"].as_array().map(|a| a.len()).unwrap_or(0));
+            println!(
+                "wrote {out} ({} cases)",
+                g["cases"].as_array().map(|a| a.len()).unwrap_or(0)
+            );
             Ok(())
         }
         // Port of tests/fixtures/cache-lock-worker.php (used by the lock tests):
@@ -184,7 +256,10 @@ fn run(args: Args) -> Result<(), String> {
             use std::io::{BufRead, Write};
             let mode = args.positional(1).cloned().ok_or("mode")?;
             let path = args.positional(2).cloned().ok_or("path")?;
-            let timeout: f64 = args.positional(3).and_then(|v| v.parse().ok()).ok_or("timeout")?;
+            let timeout: f64 = args
+                .positional(3)
+                .and_then(|v| v.parse().ok())
+                .ok_or("timeout")?;
             let hold_us: u64 = args.positional(4).and_then(|v| v.parse().ok()).unwrap_or(0);
             let stdin = std::io::stdin();
             let mut line = String::new();
@@ -193,8 +268,9 @@ fn run(args: Args) -> Result<(), String> {
                 std::io::stdout().flush().ok();
                 stdin.lock().read_line(&mut line).ok();
             }
-            let lock = tile_proxy_rs::lock::FileLock::acquire(std::path::Path::new(&path), timeout, true)
-                .map_err(|e| e.to_string())?;
+            let lock =
+                tile_proxy_rs::lock::FileLock::acquire(std::path::Path::new(&path), timeout, true)
+                    .map_err(|e| e.to_string())?;
             println!("{}", if lock.is_some() { "LOCKED" } else { "TIMEOUT" });
             std::io::stdout().flush().ok();
             if let Some(mut l) = lock {
@@ -214,6 +290,10 @@ fn run(args: Args) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let args = Args(std::env::args().skip(1).collect());
+    if args.flag("--version") || args.flag("-V") {
+        println!("tile-proxy-rs {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     if args.flag("--help") || args.flag("-h") {
         print!("{USAGE}");
         return ExitCode::SUCCESS;

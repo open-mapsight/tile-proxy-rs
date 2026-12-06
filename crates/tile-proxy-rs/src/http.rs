@@ -22,7 +22,14 @@ pub struct TileResponse {
 
 impl TileResponse {
     pub fn not_found() -> Self {
-        TileResponse { body: None, mime_type: None, cache_browser_ttl: None, cache_mtime: None, not_modified: false, etag: None }
+        TileResponse {
+            body: None,
+            mime_type: None,
+            cache_browser_ttl: None,
+            cache_mtime: None,
+            not_modified: false,
+            etag: None,
+        }
     }
     pub fn is_not_found(&self) -> bool {
         self.mime_type.is_none()
@@ -38,7 +45,10 @@ pub struct WireResponse {
 
 impl WireResponse {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -77,7 +87,12 @@ pub fn not_modified_since(mtime: Option<i64>, if_modified_since: Option<&str>) -
 }
 
 /// `HttpResponse::sendRequest()` + `send()`.
-pub fn render(outcome: Result<TileResponse, ProxyError>, now: i64, if_none_match: Option<&str>, opts: RenderOptions) -> WireResponse {
+pub fn render(
+    outcome: Result<TileResponse, ProxyError>,
+    now: i64,
+    if_none_match: Option<&str>,
+    opts: RenderOptions,
+) -> WireResponse {
     let resp = match outcome {
         Ok(r) => r,
         Err(e) => {
@@ -119,11 +134,19 @@ pub fn render(outcome: Result<TileResponse, ProxyError>, now: i64, if_none_match
         }
     }
     if not_modified {
-        return WireResponse { status: 304, headers, body: Vec::new() };
+        return WireResponse {
+            status: 304,
+            headers,
+            body: Vec::new(),
+        };
     }
     let body = resp.body.unwrap_or_default();
     headers.push(("Content-Length", body.len().to_string()));
-    WireResponse { status: 200, headers, body }
+    WireResponse {
+        status: 200,
+        headers,
+        body,
+    }
 }
 
 #[cfg(test)]
@@ -143,13 +166,30 @@ mod tests {
 
     #[test]
     fn php_header_order_and_values() {
-        let w = render(Ok(ok(Some(3600), Some(1793577600), false)), 1793577600, None, RenderOptions::default());
+        let w = render(
+            Ok(ok(Some(3600), Some(1793577600), false)),
+            1793577600,
+            None,
+            RenderOptions::default(),
+        );
         assert_eq!(w.status, 200);
         let names: Vec<_> = w.headers.iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, ["Content-Type", "Expires", "Cache-Control", "Last-Modified", "Content-Length"]);
+        assert_eq!(
+            names,
+            [
+                "Content-Type",
+                "Expires",
+                "Cache-Control",
+                "Last-Modified",
+                "Content-Length"
+            ]
+        );
         assert_eq!(w.header("expires"), Some("Mon, 02 Nov 2026 01:00:00 GMT"));
         assert_eq!(w.header("cache-control"), Some("public, max-age=3600"));
-        assert_eq!(w.header("last-modified"), Some("Mon, 02 Nov 2026 00:00:00 GMT"));
+        assert_eq!(
+            w.header("last-modified"),
+            Some("Mon, 02 Nov 2026 00:00:00 GMT")
+        );
         assert_eq!(w.header("content-length"), Some("10"));
         assert_eq!(w.header("etag"), None, "PHP parity mode never sends ETag");
         assert_eq!(w.body, b"tile bytes");
@@ -157,7 +197,12 @@ mod tests {
 
     #[test]
     fn not_modified_keeps_cache_headers_and_drops_body() {
-        let w = render(Ok(ok(Some(60), Some(100), true)), 200, None, RenderOptions::default());
+        let w = render(
+            Ok(ok(Some(60), Some(100), true)),
+            200,
+            None,
+            RenderOptions::default(),
+        );
         assert_eq!(w.status, 304);
         assert!(w.body.is_empty());
         assert_eq!(w.header("content-length"), None);
@@ -173,22 +218,55 @@ mod tests {
 
     #[test]
     fn errors_and_not_found() {
-        let nf = render(Ok(TileResponse::not_found()), 0, None, RenderOptions::default());
-        assert_eq!((nf.status, nf.body.as_slice()), (404, &b"tile not found"[..]));
+        let nf = render(
+            Ok(TileResponse::not_found()),
+            0,
+            None,
+            RenderOptions::default(),
+        );
+        assert_eq!(
+            (nf.status, nf.body.as_slice()),
+            (404, &b"tile not found"[..])
+        );
         assert_eq!(nf.header("content-type"), Some(PHP_DEFAULT_CONTENT_TYPE));
-        let bad = render(Err(ProxyError::user("Prefix \"x\" not allowed")), 0, None, RenderOptions::default());
-        assert_eq!((bad.status, bad.body.as_slice()), (400, &b"Prefix \"x\" not allowed"[..]));
-        let ise = render(Err(ProxyError::runtime("Can not lock")), 0, None, RenderOptions::default());
+        let bad = render(
+            Err(ProxyError::user("Prefix \"x\" not allowed")),
+            0,
+            None,
+            RenderOptions::default(),
+        );
+        assert_eq!(
+            (bad.status, bad.body.as_slice()),
+            (400, &b"Prefix \"x\" not allowed"[..])
+        );
+        let ise = render(
+            Err(ProxyError::runtime("Can not lock")),
+            0,
+            None,
+            RenderOptions::default(),
+        );
         assert_eq!((ise.status, ise.body.len()), (500, 0));
     }
 
     #[test]
     fn if_modified_since_semantics() {
-        assert!(not_modified_since(Some(1793577600), Some("Mon, 02 Nov 2026 00:00:00 GMT")));
-        assert!(not_modified_since(Some(1793577599), Some("Mon, 02 Nov 2026 00:00:00 GMT")));
-        assert!(!not_modified_since(Some(1793577601), Some("Mon, 02 Nov 2026 00:00:00 GMT")));
+        assert!(not_modified_since(
+            Some(1793577600),
+            Some("Mon, 02 Nov 2026 00:00:00 GMT")
+        ));
+        assert!(not_modified_since(
+            Some(1793577599),
+            Some("Mon, 02 Nov 2026 00:00:00 GMT")
+        ));
+        assert!(!not_modified_since(
+            Some(1793577601),
+            Some("Mon, 02 Nov 2026 00:00:00 GMT")
+        ));
         assert!(!not_modified_since(Some(5), Some("garbage")));
-        assert!(!not_modified_since(None, Some("Mon, 02 Nov 2026 00:00:00 GMT")));
+        assert!(!not_modified_since(
+            None,
+            Some("Mon, 02 Nov 2026 00:00:00 GMT")
+        ));
         assert!(!not_modified_since(Some(5), Some("")));
     }
 
@@ -200,7 +278,12 @@ mod tests {
         assert_eq!(w.status, 304);
         assert_eq!(w.header("etag"), Some(tag.as_str()));
         // If-None-Match wins over a matching If-Modified-Since
-        let w = render(Ok(ok(Some(60), Some(100), true)), 0, Some("\"other\""), opts);
+        let w = render(
+            Ok(ok(Some(60), Some(100), true)),
+            0,
+            Some("\"other\""),
+            opts,
+        );
         assert_eq!(w.status, 200);
         assert!(if_none_match_matches("\"a\", W/\"64-a\"", &tag));
         assert!(if_none_match_matches("*", &tag));

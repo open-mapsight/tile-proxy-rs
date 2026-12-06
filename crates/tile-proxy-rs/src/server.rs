@@ -47,7 +47,10 @@ pub struct App {
 }
 
 pub fn now_unix() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 impl App {
@@ -64,7 +67,13 @@ impl App {
 
     /// Route one request exactly like `Proxy::run()`; `request_uri` is the raw
     /// path + query (`$_SERVER['REQUEST_URI']`).
-    pub fn handle(&self, request_uri: &str, if_modified_since: Option<&str>, if_none_match: Option<&str>, now: i64) -> WireResponse {
+    pub fn handle(
+        &self,
+        request_uri: &str,
+        if_modified_since: Option<&str>,
+        if_none_match: Option<&str>,
+        now: i64,
+    ) -> WireResponse {
         let (path, query) = match request_uri.split_once('?') {
             Some((p, q)) => (p, q),
             None => (request_uri, ""),
@@ -93,7 +102,14 @@ impl App {
                 eprintln!("tile-proxy-rs: Request handler failed: {msg}");
             }
         }
-        render(outcome, now, if_none_match, RenderOptions { etag: self.opts.etag })
+        render(
+            outcome,
+            now,
+            if_none_match,
+            RenderOptions {
+                etag: self.opts.etag,
+            },
+        )
     }
 
     fn stats_response(&self) -> WireResponse {
@@ -119,7 +135,10 @@ impl App {
         });
         WireResponse {
             status: 200,
-            headers: vec![("Content-Type", "application/json".into()), ("Cache-Control", "no-store".into())],
+            headers: vec![
+                ("Content-Type", "application/json".into()),
+                ("Cache-Control", "no-store".into()),
+            ],
             body: json.to_string().into_bytes(),
         }
     }
@@ -156,16 +175,34 @@ fn to_axum(w: WireResponse) -> Response {
 
 async fn handler(State(app): State<Arc<App>>, req: Request) -> Response {
     let (uri, ims, inm) = {
-        let uri = req.uri().path_and_query().map(|pq| pq.as_str().to_string()).unwrap_or_else(|| "/".into());
+        let uri = req
+            .uri()
+            .path_and_query()
+            .map(|pq| pq.as_str().to_string())
+            .unwrap_or_else(|| "/".into());
         let h = req.headers();
-        let get = |name: axum::http::HeaderName| h.get(name).and_then(|v| v.to_str().ok()).map(String::from);
-        (uri, get(axum::http::header::IF_MODIFIED_SINCE), get(axum::http::header::IF_NONE_MATCH))
+        let get = |name: axum::http::HeaderName| {
+            h.get(name).and_then(|v| v.to_str().ok()).map(String::from)
+        };
+        (
+            uri,
+            get(axum::http::header::IF_MODIFIED_SINCE),
+            get(axum::http::header::IF_NONE_MATCH),
+        )
     };
     drop(req);
-    let wire = tokio::task::spawn_blocking(move || app.handle(&uri, ims.as_deref(), inm.as_deref(), now_unix())).await;
+    let wire = tokio::task::spawn_blocking(move || {
+        app.handle(&uri, ims.as_deref(), inm.as_deref(), now_unix())
+    })
+    .await;
     match wire {
         Ok(w) => to_axum(w),
-        Err(_) => to_axum(render(Err(ProxyError::runtime("handler panicked")), now_unix(), None, RenderOptions::default())),
+        Err(_) => to_axum(render(
+            Err(ProxyError::runtime("handler panicked")),
+            now_unix(),
+            None,
+            RenderOptions::default(),
+        )),
     }
 }
 
@@ -182,11 +219,14 @@ pub async fn serve(app: Arc<App>, listen: &str) -> std::io::Result<()> {
     use std::io::Write;
     std::io::stdout().flush().ok();
     let shutdown = async {
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("SIGTERM handler");
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {},
             _ = term.recv() => {},
         }
     };
-    axum::serve(listener, router(app)).with_graceful_shutdown(shutdown).await
+    axum::serve(listener, router(app))
+        .with_graceful_shutdown(shutdown)
+        .await
 }

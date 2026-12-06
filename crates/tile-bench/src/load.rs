@@ -70,36 +70,82 @@ pub fn mixes(manifest: &Value, base: &str, names: &[String]) -> Result<Vec<Mix>,
     let hit: Vec<Req> = tiles
         .iter()
         .enumerate()
-        .map(|(i, e)| Req { target: format!("{base}{}", e["url"].as_str().unwrap()), ims: false, status: 200, expect: Expect::Body(i) })
+        .map(|(i, e)| Req {
+            target: format!("{base}{}", e["url"].as_str().unwrap()),
+            ims: false,
+            status: 200,
+            expect: Expect::Body(i),
+        })
         .collect();
     let cond: Vec<Req> = tiles
         .iter()
         .filter(|e| e["conditional304"] == true)
-        .map(|e| Req { target: format!("{base}{}", e["url"].as_str().unwrap()), ims: true, status: 304, expect: Expect::Empty })
+        .map(|e| Req {
+            target: format!("{base}{}", e["url"].as_str().unwrap()),
+            ims: true,
+            status: 304,
+            expect: Expect::Empty,
+        })
         .collect();
     let nf: Vec<Req> = manifest["notFound"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|e| Req { target: format!("{base}{}", e["url"].as_str().unwrap()), ims: false, status: 404, expect: Expect::NotFound })
+        .map(|e| Req {
+            target: format!("{base}{}", e["url"].as_str().unwrap()),
+            ims: false,
+            status: 404,
+            expect: Expect::NotFound,
+        })
         .collect();
     // 8 hottest raster tiles (z15 around Burgplatz)
-    let mut hot_idx: Vec<usize> = tiles.iter().enumerate().filter(|(_, e)| e["kind"] == "raster" && e["z"] == 15).map(|(i, _)| i).collect();
+    let mut hot_idx: Vec<usize> = tiles
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e["kind"] == "raster" && e["z"] == 15)
+        .map(|(i, _)| i)
+        .collect();
     hot_idx.truncate(8);
     let hot: Vec<Req> = hot_idx.iter().map(|&i| hit[i].clone()).collect();
     let mut out = Vec::new();
     for n in names {
         let m = match n.as_str() {
-            "hit" => Mix { name: n.clone(), description: format!("warm 200s, uniform over all {} corpus tiles (PNG + ink + PBF)", hit.len()), groups: vec![(1, hit.clone())] },
-            "cond304" => Mix { name: n.clone(), description: format!("If-Modified-Since → 304 over {} raster tiles", cond.len()), groups: vec![(1, cond.clone())] },
-            "miss404" => Mix { name: n.clone(), description: format!("{} tiles without upstream → 404", nf.len()), groups: vec![(1, nf.clone())] },
+            "hit" => Mix {
+                name: n.clone(),
+                description: format!(
+                    "warm 200s, uniform over all {} corpus tiles (PNG + ink + PBF)",
+                    hit.len()
+                ),
+                groups: vec![(1, hit.clone())],
+            },
+            "cond304" => Mix {
+                name: n.clone(),
+                description: format!("If-Modified-Since → 304 over {} raster tiles", cond.len()),
+                groups: vec![(1, cond.clone())],
+            },
+            "miss404" => Mix {
+                name: n.clone(),
+                description: format!("{} tiles without upstream → 404", nf.len()),
+                groups: vec![(1, nf.clone())],
+            },
             "mixed" => Mix {
                 name: n.clone(),
                 description: "80% warm 200 / 15% conditional 304 / 5% 404".into(),
                 groups: vec![(80, hit.clone()), (15, cond.clone()), (5, nf.clone())],
             },
-            "hot" => Mix { name: n.clone(), description: format!("all clients on the same {} raster tiles (per-tile lock contention)", hot.len()), groups: vec![(1, hot.clone())] },
-            other => return Err(format!("unknown mix {other:?} (hit, cond304, miss404, mixed, hot)")),
+            "hot" => Mix {
+                name: n.clone(),
+                description: format!(
+                    "all clients on the same {} raster tiles (per-tile lock contention)",
+                    hot.len()
+                ),
+                groups: vec![(1, hot.clone())],
+            },
+            other => {
+                return Err(format!(
+                    "unknown mix {other:?} (hit, cond304, miss404, mixed, hot)"
+                ))
+            }
         };
         if m.groups.iter().any(|g| g.1.is_empty()) {
             return Err(format!("mix {n} has an empty request group"));
@@ -136,18 +182,31 @@ pub fn run_scenario<F: FnMut() -> Value>(
     mut sampler: F,
 ) -> Value {
     let barrier = Arc::new(Barrier::new(clients + 1));
-    let mix = Arc::new(Mix { name: mix.name.clone(), description: mix.description.clone(), groups: mix.groups.clone() });
+    let mix = Arc::new(Mix {
+        name: mix.name.clone(),
+        description: mix.description.clone(),
+        groups: mix.groups.clone(),
+    });
     let start_at = Arc::new(std::sync::Mutex::new(None::<Instant>));
     let handles: Vec<_> = (0..clients)
         .map(|c| {
-            let (barrier, mix, bodies, start_at, addr) = (barrier.clone(), mix.clone(), bodies.clone(), start_at.clone(), addr.to_string());
+            let (barrier, mix, bodies, start_at, addr) = (
+                barrier.clone(),
+                mix.clone(),
+                bodies.clone(),
+                start_at.clone(),
+                addr.to_string(),
+            );
             let (warm, meas) = (window.warmup, window.measure);
             std::thread::Builder::new()
                 .stack_size(256 * 1024)
                 .spawn(move || {
                     let mut conn = HttpConn::new(&addr);
                     let mut rng = Rng::new(seed ^ ((c as u64 + 1) << 20));
-                    let mut out = ThreadOut { lat_us: Vec::with_capacity(1 << 16), ..Default::default() };
+                    let mut out = ThreadOut {
+                        lat_us: Vec::with_capacity(1 << 16),
+                        ..Default::default()
+                    };
                     barrier.wait();
                     let t0 = start_at.lock().unwrap().unwrap();
                     let (t_warm, t_end) = (t0 + warm, t0 + warm + meas);
@@ -170,14 +229,21 @@ pub fn run_scenario<F: FnMut() -> Value>(
                                         Expect::NotFound => resp.body == b"tile not found",
                                     };
                                 if measured {
-                                    out.lat_us.push((done - begin).as_micros().min(u32::MAX as u128) as u32);
+                                    out.lat_us.push(
+                                        (done - begin).as_micros().min(u32::MAX as u128) as u32,
+                                    );
                                     out.bytes += resp.body.len() as u64;
                                     if !ok {
                                         out.mismatches += 1;
                                     }
                                 }
                                 if !ok && out.first_error.is_none() {
-                                    out.first_error = Some(format!("{} → {} ({} bytes)", req.target, resp.status, resp.body.len()));
+                                    out.first_error = Some(format!(
+                                        "{} → {} ({} bytes)",
+                                        req.target,
+                                        resp.status,
+                                        resp.body.len()
+                                    ));
                                 }
                             }
                             Err(e) => {
@@ -205,7 +271,10 @@ pub fn run_scenario<F: FnMut() -> Value>(
     let before = sampler();
     sleep_until(t0 + window.warmup + window.measure);
     let after = sampler();
-    let outs: Vec<ThreadOut> = handles.into_iter().map(|h| h.join().expect("client thread")).collect();
+    let outs: Vec<ThreadOut> = handles
+        .into_iter()
+        .map(|h| h.join().expect("client thread"))
+        .collect();
 
     let mut lat: Vec<u32> = outs.iter().flat_map(|o| o.lat_us.iter().cloned()).collect();
     lat.sort_unstable();
@@ -218,7 +287,11 @@ pub fn run_scenario<F: FnMut() -> Value>(
         lat[idx] as f64 / 1000.0
     };
     let secs = window.measure.as_secs_f64();
-    let mean = if n == 0 { 0.0 } else { lat.iter().map(|&v| v as f64).sum::<f64>() / n as f64 / 1000.0 };
+    let mean = if n == 0 {
+        0.0
+    } else {
+        lat.iter().map(|&v| v as f64).sum::<f64>() / n as f64 / 1000.0
+    };
     let r3 = |v: f64| (v * 1000.0).round() / 1000.0;
     let errors: u64 = outs.iter().map(|o| o.errors).sum();
     let mismatches: u64 = outs.iter().map(|o| o.mismatches).sum();

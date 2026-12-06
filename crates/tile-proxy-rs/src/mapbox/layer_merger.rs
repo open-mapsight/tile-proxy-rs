@@ -36,7 +36,12 @@ pub fn apply(mut style: Map<String, Value>) -> Map<String, Value> {
 
     let referenced: Vec<Value> = layers
         .iter()
-        .filter_map(|l| l.as_object().and_then(|o| o.get("ref")).filter(|v| !v.is_null()).cloned())
+        .filter_map(|l| {
+            l.as_object()
+                .and_then(|o| o.get("ref"))
+                .filter(|v| !v.is_null())
+                .cloned()
+        })
         .collect();
 
     let mut result: Vec<Value> = Vec::with_capacity(layers.len());
@@ -46,7 +51,11 @@ pub fn apply(mut style: Map<String, Value>) -> Map<String, Value> {
     for layer in layers {
         let mut trial = group.clone();
         trial.push(layer.clone());
-        let candidate = if trial.len() > 1 { merge(&trial, &referenced) } else { None };
+        let candidate = if trial.len() > 1 {
+            merge(&trial, &referenced)
+        } else {
+            None
+        };
         if let Some(cand) = candidate {
             group = trial;
             merged = Some(cand);
@@ -184,7 +193,10 @@ fn merge(layers: &[Value], referenced: &[Value]) -> Option<Value> {
             if values.is_empty() {
                 continue 'outer;
             }
-            if values.iter().any(|v| seen.iter().any(|s| php_strict_eq(s, v))) {
+            if values
+                .iter()
+                .any(|v| seen.iter().any(|s| php_strict_eq(s, v)))
+            {
                 continue 'outer;
             }
             seen.extend(values.iter().cloned());
@@ -207,7 +219,11 @@ fn merge(layers: &[Value], referenced: &[Value]) -> Option<Value> {
     for key in &paint_keys {
         let values: Vec<&Value> = layers
             .iter()
-            .filter_map(|l| l.as_object().and_then(|o| o.get("paint")).and_then(|p| p.get(key)))
+            .filter_map(|l| {
+                l.as_object()
+                    .and_then(|o| o.get("paint"))
+                    .and_then(|p| p.get(key))
+            })
             .collect();
         if values.len() != layers.len() {
             return None;
@@ -233,7 +249,10 @@ fn merge(layers: &[Value], referenced: &[Value]) -> Option<Value> {
     if filters.len() != layers.len() {
         return None;
     }
-    merged.insert("filter".into(), combined_filter(&property, &chosen_labels, &filters));
+    merged.insert(
+        "filter".into(),
+        combined_filter(&property, &chosen_labels, &filters),
+    );
 
     let ids: Vec<Value> = layers
         .iter()
@@ -303,14 +322,22 @@ fn combined_filter(property: &str, labels: &[Vec<Value>], filters: &[Value]) -> 
     let mut remainders: Vec<Vec<Value>> = Vec::with_capacity(filters.len());
     for filter in filters {
         let clauses: Vec<&Value> = match filter.as_array() {
-            Some(a) if a.first().and_then(Value::as_str) == Some("all") => a.iter().skip(1).collect(),
+            Some(a) if a.first().and_then(Value::as_str) == Some("all") => {
+                a.iter().skip(1).collect()
+            }
             _ => vec![filter],
         };
         let rem: Vec<Value> = clauses
             .into_iter()
             .filter(|clause| {
-                let op = clause.as_array().and_then(|a| a.first()).and_then(Value::as_str);
-                let prop = clause.as_array().and_then(|a| a.get(1)).and_then(Value::as_str);
+                let op = clause
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str);
+                let prop = clause
+                    .as_array()
+                    .and_then(|a| a.get(1))
+                    .and_then(Value::as_str);
                 !(matches!(op, Some("==" | "in")) && prop == Some(property))
             })
             .cloned()
@@ -318,9 +345,12 @@ fn combined_filter(property: &str, labels: &[Vec<Value>], filters: &[Value]) -> 
         remainders.push(rem);
     }
 
-    let all_same = remainders
-        .iter()
-        .all(|r| r.len() == remainders[0].len() && r.iter().zip(remainders[0].iter()).all(|(a, b)| php_strict_eq(a, b)));
+    let all_same = remainders.iter().all(|r| {
+        r.len() == remainders[0].len()
+            && r.iter()
+                .zip(remainders[0].iter())
+                .all(|(a, b)| php_strict_eq(a, b))
+    });
 
     if all_same {
         let mut membership = vec![Value::String("in".into()), Value::String(property.into())];
@@ -342,7 +372,9 @@ fn combined_filter(property: &str, labels: &[Vec<Value>], filters: &[Value]) -> 
 }
 
 fn is_camera_function(v: &Value) -> bool {
-    v.as_object().map(|o| o.contains_key("stops")).unwrap_or(false)
+    v.as_object()
+        .map(|o| o.contains_key("stops"))
+        .unwrap_or(false)
 }
 
 fn paint(property: &str, labels: &[Vec<Value>], values: &[&Value], key: &str) -> Option<Value> {
@@ -355,15 +387,24 @@ fn paint(property: &str, labels: &[Vec<Value>], values: &[&Value], key: &str) ->
     }
 
     let template = functions[0];
-    let allowed_keys = |o: &Map<String, Value>| o.keys().all(|k| matches!(k.as_str(), "stops" | "base" | "type"));
+    let allowed_keys = |o: &Map<String, Value>| {
+        o.keys()
+            .all(|k| matches!(k.as_str(), "stops" | "base" | "type"))
+    };
     if !allowed_keys(template) {
         return None;
     }
-    let template_type = template.get("type").and_then(Value::as_str).unwrap_or("exponential");
+    let template_type = template
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("exponential");
     if !matches!(template_type, "exponential" | "interval") {
         return None;
     }
-    let template_base = template.get("base").cloned().unwrap_or_else(|| Value::Number(1.into()));
+    let template_base = template
+        .get("base")
+        .cloned()
+        .unwrap_or_else(|| Value::Number(1.into()));
 
     let extract_stops = |o: &Map<String, Value>| -> Option<Vec<Value>> {
         let arr = o.get("stops")?.as_array()?;
@@ -375,7 +416,11 @@ fn paint(property: &str, labels: &[Vec<Value>], values: &[&Value], key: &str) ->
             }
             zooms.push(p[0].clone());
         }
-        if zooms.is_empty() { None } else { Some(zooms) }
+        if zooms.is_empty() {
+            None
+        } else {
+            Some(zooms)
+        }
     };
 
     let stops = extract_stops(template)?;
@@ -384,11 +429,22 @@ fn paint(property: &str, labels: &[Vec<Value>], values: &[&Value], key: &str) ->
             return None;
         }
         let fstops = extract_stops(func)?;
-        if fstops.len() != stops.len() || !fstops.iter().zip(stops.iter()).all(|(a, b)| php_strict_eq(a, b)) {
+        if fstops.len() != stops.len()
+            || !fstops
+                .iter()
+                .zip(stops.iter())
+                .all(|(a, b)| php_strict_eq(a, b))
+        {
             return None;
         }
-        let fbase = func.get("base").cloned().unwrap_or_else(|| Value::Number(1.into()));
-        let ftype = func.get("type").and_then(Value::as_str).unwrap_or("exponential");
+        let fbase = func
+            .get("base")
+            .cloned()
+            .unwrap_or_else(|| Value::Number(1.into()));
+        let ftype = func
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("exponential");
         if !php_strict_eq(&fbase, &template_base) || ftype != template_type {
             return None;
         }
@@ -412,7 +468,10 @@ fn paint(property: &str, labels: &[Vec<Value>], values: &[&Value], key: &str) ->
     }
 
     let mut expr: Vec<Value> = if step {
-        vec![Value::String("step".into()), Value::Array(vec![Value::String("zoom".into())])]
+        vec![
+            Value::String("step".into()),
+            Value::Array(vec![Value::String("zoom".into())]),
+        ]
     } else {
         vec![
             Value::String("interpolate".into()),
@@ -445,7 +504,10 @@ fn paint(property: &str, labels: &[Vec<Value>], values: &[&Value], key: &str) ->
 fn match_value(property: &str, labels: &[Vec<Value>], values: &[&Value]) -> Option<Value> {
     let mut expr = vec![
         Value::String("match".into()),
-        Value::Array(vec![Value::String("get".into()), Value::String(property.into())]),
+        Value::Array(vec![
+            Value::String("get".into()),
+            Value::String(property.into()),
+        ]),
     ];
 
     for (i, value) in values.iter().enumerate() {
@@ -454,7 +516,8 @@ fn match_value(property: &str, labels: &[Vec<Value>], values: &[&Value]) -> Opti
             .as_array()
             .map(|a| a.iter().all(Value::is_number))
             .unwrap_or(false);
-        if (!is_scalar && !is_num_list) || value.as_str().map(|s| s.contains('{')).unwrap_or(false) {
+        if (!is_scalar && !is_num_list) || value.as_str().map(|s| s.contains('{')).unwrap_or(false)
+        {
             return None;
         }
         let output = if value.is_array() {
@@ -493,35 +556,83 @@ mod tests {
 
     fn merge_layers(layers: Vec<Value>) -> Vec<Value> {
         let style = json!({"layers": layers}).as_object().unwrap().clone();
-        let cfg = json!({"transforms": [{"op": "mergeAdjacentLayers"}]}).as_object().unwrap().clone();
-        transforms::apply(style, &cfg).unwrap()["layers"].as_array().unwrap().clone()
+        let cfg = json!({"transforms": [{"op": "mergeAdjacentLayers"}]})
+            .as_object()
+            .unwrap()
+            .clone();
+        transforms::apply(style, &cfg).unwrap()["layers"]
+            .as_array()
+            .unwrap()
+            .clone()
     }
 
     #[test]
     fn opt_in_and_shared_filter_factoring() {
-        let a = layer("a", json!(["all", ["==", "kind", "road"], ["!has", "bridge"]]), json!("#fff"));
-        let b = layer("b", json!(["all", ["in", "kind", "path", "track"], ["!has", "bridge"]]), json!("#ccc"));
-        let style = json!({"layers": [a.clone(), b.clone()]}).as_object().unwrap().clone();
-        assert_eq!(transforms::apply(style.clone(), &Map::new()).unwrap(), style);
+        let a = layer(
+            "a",
+            json!(["all", ["==", "kind", "road"], ["!has", "bridge"]]),
+            json!("#fff"),
+        );
+        let b = layer(
+            "b",
+            json!(["all", ["in", "kind", "path", "track"], ["!has", "bridge"]]),
+            json!("#ccc"),
+        );
+        let style = json!({"layers": [a.clone(), b.clone()]})
+            .as_object()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            transforms::apply(style.clone(), &Map::new()).unwrap(),
+            style
+        );
 
         let res = merge_layers(vec![a, b]);
         assert_eq!(res.len(), 1);
-        assert_eq!(res[0]["filter"], json!(["all", ["in", "kind", "road", "path", "track"], ["!has", "bridge"]]));
-        assert_eq!(res[0]["paint"]["line-color"], json!(["match", ["get", "kind"], ["road"], "#fff", "#ccc"]));
-        assert_eq!(res[0]["metadata"]["mapsight:merged-layer-ids"], json!(["a", "b"]));
+        assert_eq!(
+            res[0]["filter"],
+            json!([
+                "all",
+                ["in", "kind", "road", "path", "track"],
+                ["!has", "bridge"]
+            ])
+        );
+        assert_eq!(
+            res[0]["paint"]["line-color"],
+            json!(["match", ["get", "kind"], ["road"], "#fff", "#ccc"])
+        );
+        assert_eq!(
+            res[0]["metadata"]["mapsight:merged-layer-ids"],
+            json!(["a", "b"])
+        );
         assert_eq!(res[0]["id"], json!("a"));
     }
 
     #[test]
     fn different_residual_filters_are_preserved() {
-        let a = layer("a", json!(["all", ["==", "kind", "road"], ["has", "lanes"]]), json!("#fff"));
-        let b = layer("b", json!(["all", ["==", "kind", "path"], ["!has", "bridge"]]), json!("#fff"));
-        assert_eq!(merge_layers(vec![a.clone(), b.clone()])[0]["filter"], json!(["any", a["filter"], b["filter"]]));
+        let a = layer(
+            "a",
+            json!(["all", ["==", "kind", "road"], ["has", "lanes"]]),
+            json!("#fff"),
+        );
+        let b = layer(
+            "b",
+            json!(["all", ["==", "kind", "path"], ["!has", "bridge"]]),
+            json!("#fff"),
+        );
+        assert_eq!(
+            merge_layers(vec![a.clone(), b.clone()])[0]["filter"],
+            json!(["any", a["filter"], b["filter"]])
+        );
     }
 
     #[test]
     fn overlapping_filters_keep_multiple_styles_and_casing_layers() {
-        let a = layer("casing", json!(["in", "kind", "road", "path"]), json!("#fff"));
+        let a = layer(
+            "casing",
+            json!(["in", "kind", "road", "path"]),
+            json!("#fff"),
+        );
         let b = layer("fill", json!(["==", "kind", "road"]), json!("#000"));
         assert_eq!(merge_layers(vec![a.clone(), b.clone()]), vec![a, b]);
     }
@@ -544,12 +655,21 @@ mod tests {
             for (k, v) in change.as_object().unwrap() {
                 other[k] = v.clone();
             }
-            assert_eq!(merge_layers(vec![a.clone(), other.clone()]), vec![a.clone(), other]);
+            assert_eq!(
+                merge_layers(vec![a.clone(), other.clone()]),
+                vec![a.clone(), other]
+            );
         }
         let barrier = json!({"id": "background", "type": "background"});
-        assert_eq!(merge_layers(vec![a.clone(), barrier.clone(), b.clone()]), vec![a.clone(), barrier, b.clone()]);
+        assert_eq!(
+            merge_layers(vec![a.clone(), barrier.clone(), b.clone()]),
+            vec![a.clone(), barrier, b.clone()]
+        );
         let r = json!({"id": "ref", "ref": "b"});
-        assert_eq!(merge_layers(vec![a.clone(), b.clone(), r.clone()]), vec![a, b, r]);
+        assert_eq!(
+            merge_layers(vec![a.clone(), b.clone(), r.clone()]),
+            vec![a, b, r]
+        );
     }
 
     #[test]
@@ -561,9 +681,13 @@ mod tests {
         assert_eq!(
             merge_layers(vec![a.clone(), b.clone()])[0]["paint"]["line-width"],
             json!([
-                "interpolate", ["exponential", 2], ["zoom"],
-                10, ["match", ["get", "kind"], ["road"], 1, 2],
-                16, ["match", ["get", "kind"], ["road"], 10, 20]
+                "interpolate",
+                ["exponential", 2],
+                ["zoom"],
+                10,
+                ["match", ["get", "kind"], ["road"], 1, 2],
+                16,
+                ["match", ["get", "kind"], ["road"], 10, 20]
             ])
         );
         b["paint"]["line-width"]["stops"][1][0] = json!(17);
@@ -580,10 +704,23 @@ mod tests {
         assert_eq!(
             width,
             json!([
-                "step", ["zoom"],
-                ["match", ["get", "kind"], ["road"], ["literal", [1, 2]], ["literal", [3, 6]]],
+                "step",
+                ["zoom"],
+                [
+                    "match",
+                    ["get", "kind"],
+                    ["road"],
+                    ["literal", [1, 2]],
+                    ["literal", [3, 6]]
+                ],
                 16,
-                ["match", ["get", "kind"], ["road"], ["literal", [2, 4]], ["literal", [3, 6]]]
+                [
+                    "match",
+                    ["get", "kind"],
+                    ["road"],
+                    ["literal", [2, 4]],
+                    ["literal", [3, 6]]
+                ]
             ])
         );
     }
@@ -601,7 +738,10 @@ mod tests {
             for (k, v) in change.as_object().unwrap() {
                 other["paint"][k] = v.clone();
             }
-            assert_eq!(merge_layers(vec![a.clone(), other.clone()]), vec![a.clone(), other]);
+            assert_eq!(
+                merge_layers(vec![a.clone(), other.clone()]),
+                vec![a.clone(), other]
+            );
         }
     }
 

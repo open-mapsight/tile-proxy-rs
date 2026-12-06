@@ -18,13 +18,24 @@ pub const MAX_DIMENSION: u32 = 16_384;
 pub enum Samples {
     /// Gray levels as stored (0..2^bitdepth-1, 16-bit reduced to the high byte)
     /// plus the tRNS gray key in the same domain.
-    Gray { levels: Vec<u8>, bit_depth: u8, trns: Option<u8> },
+    Gray {
+        levels: Vec<u8>,
+        bit_depth: u8,
+        trns: Option<u8>,
+    },
     /// Gray + alpha, 8-bit (16-bit reduced to high bytes).
     GrayAlpha(Vec<u8>),
     /// RGB 8-bit plus an optional tRNS colour key.
-    Rgb { rgb: Vec<u8>, trns: Option<[u8; 3]> },
+    Rgb {
+        rgb: Vec<u8>,
+        trns: Option<[u8; 3]>,
+    },
     Rgba(Vec<u8>),
-    Palette { indices: Vec<u8>, palette: Vec<[u8; 3]>, trns: Vec<u8> },
+    Palette {
+        indices: Vec<u8>,
+        palette: Vec<[u8; 3]>,
+        trns: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,7 +51,11 @@ impl DecodedPng {
         let n = (self.width * self.height) as usize;
         let mut out = Vec::with_capacity(n * 4);
         match &self.samples {
-            Samples::Gray { levels, bit_depth, trns } => {
+            Samples::Gray {
+                levels,
+                bit_depth,
+                trns,
+            } => {
                 let max = (1u32 << (*bit_depth).min(8)) - 1;
                 for &l in levels {
                     let v = (255 * l as u32 / max) as u8;
@@ -55,12 +70,20 @@ impl DecodedPng {
             }
             Samples::Rgb { rgb, trns } => {
                 for p in rgb.as_chunks::<3>().0 {
-                    let a = if Some([p[0], p[1], p[2]]) == *trns { 0 } else { 255 };
+                    let a = if Some([p[0], p[1], p[2]]) == *trns {
+                        0
+                    } else {
+                        255
+                    };
                     out.extend_from_slice(&[p[0], p[1], p[2], a]);
                 }
             }
             Samples::Rgba(px) => out.extend_from_slice(px),
-            Samples::Palette { indices, palette, trns } => {
+            Samples::Palette {
+                indices,
+                palette,
+                trns,
+            } => {
                 for &i in indices {
                     let c = palette.get(i as usize).copied().unwrap_or([0, 0, 0]);
                     let a = trns.get(i as usize).copied().unwrap_or(255);
@@ -140,7 +163,10 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedPng, PngError> {
             }
             _ => {
                 if ty[0] & 0x20 == 0 {
-                    return err(format!("unknown critical chunk {}", String::from_utf8_lossy(ty)));
+                    return err(format!(
+                        "unknown critical chunk {}",
+                        String::from_utf8_lossy(ty)
+                    ));
                 }
             }
         }
@@ -177,14 +203,24 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedPng, PngError> {
     }
 
     let mut raw = Vec::new();
-    ZlibDecoder::new(&idat[..]).read_to_end(&mut raw).map_err(|e| PngError(format!("inflate: {e}")))?;
+    ZlibDecoder::new(&idat[..])
+        .read_to_end(&mut raw)
+        .map_err(|e| PngError(format!("inflate: {e}")))?;
 
     let bits_pp = channels * bit_depth as usize;
     // Samples per pixel stored as u16 after unpacking (before 16→8 reduction).
     let mut samples = vec![0u16; width as usize * height as usize * channels];
 
     let passes: Vec<(usize, usize, usize, usize)> = if interlace == 1 {
-        vec![(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)]
+        vec![
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ]
     } else {
         vec![(0, 0, 1, 1)]
     };
@@ -238,7 +274,11 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedPng, PngError> {
                     v as u8
                 }
             });
-            Samples::Gray { levels: samples.iter().map(|&v| hi(v)).collect(), bit_depth: bit_depth.min(8), trns }
+            Samples::Gray {
+                levels: samples.iter().map(|&v| hi(v)).collect(),
+                bit_depth: bit_depth.min(8),
+                trns,
+            }
         }
         2 => {
             let trns = trns_raw.as_ref().filter(|d| d.len() >= 6).map(|d| {
@@ -252,7 +292,10 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedPng, PngError> {
                 };
                 [f(0), f(2), f(4)]
             });
-            Samples::Rgb { rgb: samples.iter().map(|&v| hi(v)).collect(), trns }
+            Samples::Rgb {
+                rgb: samples.iter().map(|&v| hi(v)).collect(),
+                trns,
+            }
         }
         3 => Samples::Palette {
             indices: samples.iter().map(|&v| v as u8).collect(),
@@ -262,7 +305,11 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedPng, PngError> {
         4 => Samples::GrayAlpha(samples.iter().map(|&v| hi(v)).collect()),
         _ => Samples::Rgba(samples.iter().map(|&v| hi(v)).collect()),
     };
-    Ok(DecodedPng { width, height, samples: samples_out })
+    Ok(DecodedPng {
+        width,
+        height,
+        samples: samples_out,
+    })
 }
 
 fn read_sample(row: &[u8], index: usize, bit_depth: u8) -> u16 {
@@ -345,7 +392,11 @@ pub fn encode(width: u32, height: u32, channels: u8, pixels: &[u8]) -> Vec<u8> {
     let mut candidates: [Vec<u8>; 5] = std::array::from_fn(|_| vec![0u8; stride]);
     for y in 0..height as usize {
         let cur = &pixels[y * stride..(y + 1) * stride];
-        let prev = if y == 0 { &zero[..] } else { &pixels[(y - 1) * stride..y * stride] };
+        let prev = if y == 0 {
+            &zero[..]
+        } else {
+            &pixels[(y - 1) * stride..y * stride]
+        };
         for i in 0..stride {
             let a = if i >= bpp { cur[i - bpp] } else { 0 };
             let b = prev[i];
@@ -441,7 +492,10 @@ mod tests {
             assert_eq!((d.width, d.height), (37, 19));
             let rgba = d.to_rgba8();
             for i in 0..(37 * 19) as usize {
-                assert_eq!(&rgba[i * 4..i * 4 + 3], &px[i * ch as usize..i * ch as usize + 3]);
+                assert_eq!(
+                    &rgba[i * 4..i * 4 + 3],
+                    &px[i * ch as usize..i * ch as usize + 3]
+                );
                 let a = if ch == 4 { px[i * 4 + 3] } else { 255 };
                 assert_eq!(rgba[i * 4 + 3], a);
             }
@@ -459,7 +513,15 @@ mod tests {
         // 4x1, 2-bit palette: indices 0,1,2,3 packed into one byte per row.
         let scan = vec![0u8, 0b00_01_10_11];
         let plte = vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 9, 9];
-        let png = encode_raw(4, 1, 2, 3, 0, &scan, &[(b"PLTE", plte), (b"tRNS", vec![0, 128])]);
+        let png = encode_raw(
+            4,
+            1,
+            2,
+            3,
+            0,
+            &scan,
+            &[(b"PLTE", plte), (b"tRNS", vec![0, 128])],
+        );
         let d = decode(&png).unwrap();
         assert_eq!(
             d.to_rgba8(),
@@ -471,7 +533,10 @@ mod tests {
     fn gray16_and_gray_alpha() {
         let scan = vec![0u8, 0x12, 0x34, 0xff, 0xff];
         let d = decode(&encode_raw(2, 1, 16, 0, 0, &scan, &[])).unwrap();
-        assert_eq!(d.to_rgba8(), vec![0x12, 0x12, 0x12, 255, 255, 255, 255, 255]);
+        assert_eq!(
+            d.to_rgba8(),
+            vec![0x12, 0x12, 0x12, 255, 255, 255, 255, 255]
+        );
         let ga = vec![0u8, 10, 20, 30, 40];
         let d = decode(&encode_raw(2, 1, 8, 4, 0, &ga, &[])).unwrap();
         assert_eq!(d.to_rgba8(), vec![10, 10, 10, 20, 30, 30, 30, 40]);
@@ -481,7 +546,15 @@ mod tests {
     fn adam7_interlaced_matches_progressive() {
         let (w, h) = (11u32, 9u32);
         let px = gradient(w, h, 4);
-        let passes = [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)];
+        let passes = [
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ];
         let mut scan = Vec::new();
         for (x0, y0, dx, dy) in passes {
             let mut y = y0;
@@ -490,7 +563,9 @@ mod tests {
                 let mut row = vec![];
                 let mut x = x0;
                 while x < w as usize {
-                    row.extend_from_slice(&px[(y * w as usize + x) * 4..(y * w as usize + x) * 4 + 4]);
+                    row.extend_from_slice(
+                        &px[(y * w as usize + x) * 4..(y * w as usize + x) * 4 + 4],
+                    );
                     x += dx;
                 }
                 if !row.is_empty() {
