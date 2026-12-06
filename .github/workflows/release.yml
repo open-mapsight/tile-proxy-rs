@@ -136,7 +136,7 @@ jobs:
 
       - name: Generate SHA256SUMS
         run: |
-          (cd out/release && sha256sum tile-proxy-rs-*.tar.gz tile-proxy-rs-*.cdx.json > SHA256SUMS)
+          (cd out/release && sha256sum tile-proxy-rs-*.tar.gz *.cdx.json > SHA256SUMS)
           cat out/release/SHA256SUMS
 
       - name: Attest SLSA build provenance
@@ -176,6 +176,7 @@ jobs:
           See [CHANGELOG.md](https://github.com/${GH_REPO}/blob/${TAG}/CHANGELOG.md) for details.
           EOF
           gh release create "$TAG" \
+            --repo "$GH_REPO" \
             --verify-tag \
             --title "$TAG" \
             --notes-file out/release-notes.md \
