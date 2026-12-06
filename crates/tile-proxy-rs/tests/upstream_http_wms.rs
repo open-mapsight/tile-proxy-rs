@@ -32,6 +32,7 @@ struct MockState {
     last_query: Mutex<HashMap<String, String>>,
     status_override: AtomicUsize,
     content_type_override: Mutex<Option<String>>,
+    body_override: Mutex<Option<Vec<u8>>>,
 }
 
 impl MockState {
@@ -44,6 +45,7 @@ impl MockState {
             last_query: Mutex::new(HashMap::new()),
             status_override: AtomicUsize::new(200),
             content_type_override: Mutex::new(None),
+            body_override: Mutex::new(None),
         })
     }
 }
@@ -107,7 +109,13 @@ async fn mock_tile(State(st): State<Arc<MockState>>, req: Request) -> Response {
         .unwrap()
         .clone()
         .unwrap_or_else(|| "image/png".to_string());
-    (status, [(header::CONTENT_TYPE, ct)], st.png.clone()).into_response()
+    let body = st
+        .body_override
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(|| st.png.clone());
+    (status, [(header::CONTENT_TYPE, ct)], body).into_response()
 }
 
 async fn mock_wms(State(st): State<Arc<MockState>>, req: Request) -> Response {
@@ -368,6 +376,7 @@ fn concurrent_http_cold_misses_fetch_upstream_once() {
             last_query: Mutex::new(HashMap::new()),
             status_override: AtomicUsize::new(200),
             content_type_override: Mutex::new(None),
+            body_override: Mutex::new(None),
         });
         let up = start_mock_upstream(state);
 
@@ -577,4 +586,278 @@ fn ssrf_blocks_loopback_by_default_and_validates_redirects_and_timeouts() {
         "timeout took {:?}",
         t0.elapsed()
     );
+}
+
+#[test]
+fn temporary_failures_start_cooldown_and_shorten_browser_ttl() {
+    // Port of tile-proxy 2.8.0 UpstreamFailureTest.php
+    let d = TempDir::new("temp_fail");
+    let png = solid_png(4, 4, 10, 20, 30, 0);
+    let up = start_mock_upstream(MockState::new(png.clone()));
+
+    let cfg = ops_config(
+        &d,
+        json!([{
+            "cacheServerName": "src",
+            "urls": [format!("http://127.0.0.1:{}/tiles/{{z}}/{{x}}/{{y}}", up.port)],
+            "mimeType": "image/png",
+            "cacheBrowserTtl": 3600,
+            "cacheBrowserTtlFail": 120,
+            "cacheServerTtl": 60,
+            "cacheServer4xxTtl": 3600,
+            "cacheServer5xxTtl": 60
+        }]),
+        json!({"upstreamHttp": {"allowLoopback": true, "timeout": 0.25}}),
+    );
+    let svc = TileService::new(cfg, LockMode::Locked);
+    let t = now();
+
+    // Seed stale cached tiles for y=1..=5 so we can verify browser TTL shortening + stale serving
+    std::fs::create_dir_all(d.path("cache/10/1")).unwrap();
+    for y in 1..=5 {
+        let p = d.path(&format!("cache/10/1/{y}-src-0"));
+        std::fs::write(&p, &png).unwrap();
+        set_file_times(&p, t - 7200, t - 7200).unwrap();
+    }
+
+    // 1. Maintenance HTML page with HTTP 200 → last5xx + fail TTL 120 + cooldown skips next fetch
+    up.state.status_override.store(200, Ordering::SeqCst);
+    *up.state.content_type_override.lock().unwrap() = Some("text/html".into());
+    *up.state.body_override.lock().unwrap() = Some(b"<html>Wartungsarbeiten</html>".to_vec());
+    let r = svc.handle(&q("z=10&x=1&y=1"), None, t).unwrap();
+    assert_eq!(r.body.as_deref(), Some(png.as_slice()));
+    assert_eq!(r.cache_browser_ttl, Some(120));
+    assert_eq!(up.state.hits.load(Ordering::SeqCst), 1);
+    let meta1 = std::fs::read_to_string(d.path("cache/10/1/1-.metadata")).unwrap();
+    assert!(meta1.contains("|src|last5xx") && !meta1.contains("last4xx"));
+    // During cooldown, upstream is skipped and fail TTL still applies
+    let during = svc.handle(&q("z=10&x=1&y=1"), None, t + 10).unwrap();
+    assert_eq!(up.state.hits.load(Ordering::SeqCst), 1);
+    assert_eq!(during.cache_browser_ttl, Some(120));
+    // After cooldown expires and upstream recovers, full browser TTL returns
+    *up.state.content_type_override.lock().unwrap() = None;
+    *up.state.body_override.lock().unwrap() = None;
+    let recovered = svc.handle(&q("z=10&x=1&y=1"), None, t + 65).unwrap();
+    assert_eq!(up.state.hits.load(Ordering::SeqCst), 2);
+    assert_eq!(recovered.cache_browser_ttl, Some(3600));
+
+    // 2. Empty body with HTTP 200 → last5xx + fail TTL + cold tile not cached
+    *up.state.body_override.lock().unwrap() = Some(Vec::new());
+    let r_empty = svc.handle(&q("z=10&x=1&y=2"), None, t).unwrap();
+    assert_eq!(r_empty.cache_browser_ttl, Some(120));
+    assert!(std::fs::read_to_string(d.path("cache/10/1/2-.metadata"))
+        .unwrap()
+        .contains("|src|last5xx"));
+    let r_cold_empty = svc.handle(&q("z=10&x=2&y=2"), None, t).unwrap();
+    assert!(r_cold_empty.is_not_found());
+    assert!(!d.path("cache/10/2/2-src-0").exists());
+
+    // 3. Undecodable image with HTTP 200 + image/png → last5xx + fail TTL + cold tile not cached
+    *up.state.body_override.lock().unwrap() = Some(b"not an image".to_vec());
+    let r_bad = svc.handle(&q("z=10&x=1&y=3"), None, t).unwrap();
+    assert_eq!(r_bad.cache_browser_ttl, Some(120));
+    assert!(std::fs::read_to_string(d.path("cache/10/1/3-.metadata"))
+        .unwrap()
+        .contains("|src|last5xx"));
+    let r_cold_bad = svc.handle(&q("z=10&x=2&y=3"), None, t).unwrap();
+    assert!(r_cold_bad.is_not_found());
+    assert!(!d.path("cache/10/2/3-src-0").exists());
+
+    // 4. Temporary client error 429 → last5xx (not last4xx) + fail TTL
+    *up.state.body_override.lock().unwrap() = None;
+    up.state.status_override.store(429, Ordering::SeqCst);
+    let r_429 = svc.handle(&q("z=10&x=1&y=4"), None, t).unwrap();
+    assert_eq!(r_429.cache_browser_ttl, Some(120));
+    let meta4 = std::fs::read_to_string(d.path("cache/10/1/4-.metadata")).unwrap();
+    assert!(meta4.contains("|src|last5xx") && !meta4.contains("last4xx"));
+
+    // 5. Transport timeout → last5xx + fail TTL + stale copy keeps old mtime
+    let slow_cfg = ops_config(
+        &d,
+        json!([{
+            "cacheServerName": "src",
+            "urls": [format!("http://127.0.0.1:{}/slow", up.port)],
+            "mimeType": "image/png",
+            "cacheBrowserTtl": 3600,
+            "cacheBrowserTtlFail": 120,
+            "cacheServerTtl": 60,
+            "cacheServer5xxTtl": 60
+        }]),
+        json!({"upstreamHttp": {"allowLoopback": true, "timeout": 0.2}}),
+    );
+    let slow_svc = TileService::new(slow_cfg, LockMode::Locked);
+    let r_to = slow_svc.handle(&q("z=10&x=1&y=5"), None, t).unwrap();
+    assert_eq!(r_to.body.as_deref(), Some(png.as_slice()));
+    assert_eq!(r_to.cache_browser_ttl, Some(120));
+    assert!(mtime(&d.path("cache/10/1/5-src-0")) <= t - 7200);
+    assert!(std::fs::read_to_string(d.path("cache/10/1/5-.metadata"))
+        .unwrap()
+        .contains("|src|last5xx"));
+}
+
+#[test]
+fn merge_failure_lowers_ttl_and_persists_cooldown_on_pipeline_error() {
+    let d = TempDir::new("merge_fail");
+    let base_png = solid_png(4, 4, 1, 2, 3, 0);
+    std::fs::write(d.path("base.png"), &base_png).unwrap();
+    let up = start_mock_upstream(MockState::new(base_png.clone()));
+    *up.state.content_type_override.lock().unwrap() = Some("text/html".into());
+    *up.state.body_override.lock().unwrap() = Some(b"<html>maintenance</html>".to_vec());
+
+    // 1. Merge carries overlay failure TTL when overlay returns maintenance HTML
+    let cfg = ops_config(
+        &d,
+        json!([
+            {
+                "cacheServerName": "base",
+                "urls": [format!("file://{}", d.s("base.png"))],
+                "mimeType": "image/png",
+                "cacheBrowserTtl": 3600,
+                "cacheServerTtl": 86400
+            },
+            {
+                "op": "merge",
+                "cacheServerName": "merged",
+                "ops": [{
+                    "cacheServerName": "overlay",
+                    "urls": [format!("http://127.0.0.1:{}/tiles/{{z}}/{{x}}/{{y}}", up.port)],
+                    "mimeType": "image/png",
+                    "cacheBrowserTtl": 3600,
+                    "cacheBrowserTtlFail": 120,
+                    "cacheServerTtl": 3600
+                }]
+            }
+        ]),
+        json!({"upstreamHttp": {"allowLoopback": true}}),
+    );
+    let svc = TileService::new(cfg, LockMode::Locked);
+    let r = svc.handle(&q("z=1&x=0&y=0"), None, now()).unwrap();
+    assert_eq!(r.body.as_deref(), Some(base_png.as_slice()));
+    assert_eq!(r.cache_browser_ttl, Some(120));
+
+    // 2. Broken merge sub-op pipeline lowers browser TTL and keeps base layer
+    let broken_cfg = ops_config(
+        &d,
+        json!([
+            {
+                "cacheServerName": "base2",
+                "urls": [format!("file://{}", d.s("base.png"))],
+                "mimeType": "image/png",
+                "cacheBrowserTtl": 3600,
+                "cacheServerTtl": 86400
+            },
+            {
+                "op": "merge",
+                "cacheServerName": "merged2",
+                "cacheBrowserTtlFail": 90,
+                "ops": [{
+                    "cacheServerName": "broken-overlay",
+                    "mimeType": "image/png"
+                }]
+            }
+        ]),
+        json!({}),
+    );
+    let svc2 = TileService::new(broken_cfg, LockMode::Locked);
+    let r2 = svc2.handle(&q("z=1&x=0&y=1"), None, now()).unwrap();
+    assert_eq!(r2.body.as_deref(), Some(base_png.as_slice()));
+    assert_eq!(r2.cache_browser_ttl, Some(90));
+
+    // 3. Failure cooldown is persisted even when a later pipeline op errors
+    up.state.status_override.store(503, Ordering::SeqCst);
+    let err_cfg = ops_config(
+        &d,
+        json!([
+            {
+                "cacheServerName": "src",
+                "urls": [format!("http://127.0.0.1:{}/tiles/{{z}}/{{x}}/{{y}}", up.port)],
+                "mimeType": "application/octet-stream",
+                "cacheBrowserTtl": 3600,
+                "cacheServerTtl": 3600
+            },
+            {
+                "op": "merge",
+                "ops": []
+            }
+        ]),
+        json!({"upstreamHttp": {"allowLoopback": true}}),
+    );
+    let svc3 = TileService::new(err_cfg, LockMode::Locked);
+    // Cold 503 records last5xx, then merge fails with "Unsupported image mime type".
+    let err_res = svc3.handle(&q("z=1&x=0&y=2"), None, now());
+    assert!(err_res.is_err());
+    let persisted = std::fs::read_to_string(d.path("cache/1/0/2-.metadata")).unwrap();
+    assert!(
+        persisted.contains("|src|last5xx"),
+        "cooldown must persist even on request error: {persisted}"
+    );
+}
+
+#[test]
+fn http_proxy_and_no_proxy_routing() {
+    let png = solid_png(2, 2, 9, 8, 7, 0);
+    let up = start_mock_upstream(MockState::new(png.clone()));
+
+    // Start a minimal HTTP proxy on 127.0.0.1 that counts proxied requests and serves `png`.
+    let proxy_hits = Arc::new(AtomicUsize::new(0));
+    let proxy_hits_srv = proxy_hits.clone();
+    let proxy_png = png.clone();
+    let proxy_rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let proxy_app = Router::new().fallback(move |_req: Request| {
+        let hits = proxy_hits_srv.clone();
+        let body = proxy_png.clone();
+        async move {
+            hits.fetch_add(1, Ordering::SeqCst);
+            (StatusCode::OK, [(header::CONTENT_TYPE, "image/png")], body)
+        }
+    });
+    let listener = proxy_rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let proxy_port = listener.local_addr().unwrap().port();
+    proxy_rt.spawn(async move {
+        axum::serve(listener, proxy_app).await.unwrap();
+    });
+
+    let target_url = format!("http://127.0.0.1:{}/tiles/1/0/0", up.port);
+
+    // 1. With proxy and noProxy disabled (""), request goes through the proxy.
+    let via_proxy = upstream::fetch_with_options(
+        &target_url,
+        &FetchOptions {
+            http: UpstreamHttpConfig {
+                proxy: Some(format!("http://127.0.0.1:{proxy_port}")),
+                no_proxy: Some(String::new()),
+                allow_loopback: true,
+                ..Default::default()
+            },
+            expected_content_type: Some("image/png"),
+            ..Default::default()
+        },
+    );
+    assert!(via_proxy.is_success());
+    assert_eq!(proxy_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(up.state.hits.load(Ordering::SeqCst), 0);
+
+    // 2. With noProxy matching 127.0.0.1, request bypasses the proxy and hits upstream directly.
+    let bypassed = upstream::fetch_with_options(
+        &target_url,
+        &FetchOptions {
+            http: UpstreamHttpConfig {
+                proxy: Some(format!("http://127.0.0.1:{proxy_port}")),
+                no_proxy: Some("127.0.0.1,localhost".into()),
+                allow_loopback: true,
+                ..Default::default()
+            },
+            expected_content_type: Some("image/png"),
+            ..Default::default()
+        },
+    );
+    assert!(bypassed.is_success());
+    assert_eq!(proxy_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(up.state.hits.load(Ordering::SeqCst), 1);
 }

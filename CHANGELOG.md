@@ -2,6 +2,17 @@
 
 All notable changes to `tile-proxy-rs` are documented in this file.
 
+## [0.1.1] - 2026-12-06
+
+### Added
+- **Proxy & `NO_PROXY` support:** Honors `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` and `NO_PROXY` environment variables automatically when `upstreamHttp.proxy` is unset, applies `NO_PROXY` (or `upstreamHttp.noProxy`) to explicit `upstreamHttp.proxy`, and supports `"proxy": false` to bypass environment proxies.
+- **`tile-proxy` 2.8.0 failure-handling parity:** Rejects empty and undecodable upstream image responses before caching, treats temporary failures (`5xx`, `408`/`425`/`429`, timeouts/transport errors, mismatched `Content-Type`, empty/undecodable images) with `last5xx` cooldowns and `min(cacheBrowserTtl, cacheBrowserTtlFail)`, lowers browser TTL on failed merge overlays, and persists recorded cooldown metadata even if a later pipeline step errors.
+- **Mapbox `olWebfonts` opt-out:** Honors `"olWebfonts": false` to omit `metadata["ol:webfonts"]` while keeping the default rewrite intact.
+
+### Fixed
+- **Musl DNS dual-stack resilience:** Resolves `AF_INET` and `AF_INET6` concurrently with a 150 ms sibling grace period so musl builds no longer fail valid IPv4-only hosts when `AAAA` returns `SERVFAIL`, while still enforcing SSRF checks on every returned address.
+- **Upstream error diagnostics:** Logs full error cause chains on upstream transport failures, HTTP `5xx` responses, empty bodies, undecodable images, and merge source failures when `logErrors: true`.
+
 ## [0.1.0] - 2026-12-06
 
 Initial public release of `tile-proxy-rs` — a standalone Rust tile and Mapbox/MapLibre style proxy drop-in compatible with the JSONC configuration and on-disk cache layout of [`open-mapsight/tile-proxy`](https://github.com/open-mapsight/tile-proxy).

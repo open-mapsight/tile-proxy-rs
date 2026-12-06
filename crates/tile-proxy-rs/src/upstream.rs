@@ -77,7 +77,9 @@ impl FetchResult {
     }
 
     pub fn is_success(&self) -> bool {
-        !self.transport_failed && !self.content_type_mismatch && self.body.is_some()
+        !self.transport_failed
+            && !self.content_type_mismatch
+            && self.body.as_ref().is_some_and(|b| !b.is_empty())
     }
 }
 
@@ -86,6 +88,12 @@ impl FetchResult {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UpstreamHttpConfig {
     pub proxy: Option<String>,
+    /// Explicit proxy bypass rules (`upstreamHttp.noProxy` / `no_proxy`), matching
+    /// curl/reqwest `NO_PROXY` syntax. When `None`, falls back to `NO_PROXY`/`no_proxy` env vars.
+    pub no_proxy: Option<String>,
+    /// Explicitly disable environment proxies (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`),
+    /// set when `upstreamHttp.proxy` is `false` or `""`.
+    pub disable_env_proxy: bool,
     pub timeout: Option<f64>,
     pub connect_timeout: Option<f64>,
     pub allow_redirects: bool,
@@ -107,6 +115,8 @@ impl Default for UpstreamHttpConfig {
     fn default() -> Self {
         UpstreamHttpConfig {
             proxy: None,
+            no_proxy: None,
+            disable_env_proxy: false,
             timeout: None,
             connect_timeout: None,
             allow_redirects: true,
@@ -129,9 +139,31 @@ impl UpstreamHttpConfig {
             return cfg;
         };
 
-        if let Some(Value::String(p)) = m.get("proxy") {
-            if !p.is_empty() {
+        match m.get("proxy") {
+            Some(Value::String(p)) if !p.is_empty() => {
                 cfg.proxy = Some(p.clone());
+            }
+            Some(Value::String(_)) | Some(Value::Bool(false)) => {
+                cfg.disable_env_proxy = true;
+            }
+            _ => {}
+        }
+
+        if let Some(v) = m.get("noProxy").or_else(|| m.get("no_proxy")) {
+            match v {
+                Value::String(s) => cfg.no_proxy = Some(s.clone()),
+                Value::Array(_) => {
+                    if let Some(vals) = php::array_values(v) {
+                        let joined = vals
+                            .into_iter()
+                            .filter_map(|x| x.as_str())
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        cfg.no_proxy = Some(joined);
+                    }
+                }
+                Value::Bool(false) => cfg.no_proxy = Some(String::new()),
+                _ => {}
             }
         }
 
@@ -417,6 +449,144 @@ pub fn validate_http_url(
     Ok(())
 }
 
+struct AddrInfoGuard(*mut libc::addrinfo);
+
+impl Drop for AddrInfoGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: pointer was allocated by `libc::getaddrinfo` and has not been freed.
+            unsafe { libc::freeaddrinfo(self.0) };
+        }
+    }
+}
+
+fn lookup_family(host: &str, family: libc::c_int) -> std::io::Result<Vec<SocketAddr>> {
+    use std::ffi::{CStr, CString};
+    let c_host = CString::new(host).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "host contains NUL byte")
+    })?;
+    // SAFETY: zero-initializing a C POD struct is valid for `libc::addrinfo`.
+    let mut hints: libc::addrinfo = unsafe { std::mem::zeroed() };
+    hints.ai_family = family;
+    hints.ai_socktype = libc::SOCK_STREAM;
+
+    let mut res: *mut libc::addrinfo = std::ptr::null_mut();
+    // SAFETY: `c_host` is NUL-terminated, `hints` and `res` are valid pointers.
+    let rc = unsafe { libc::getaddrinfo(c_host.as_ptr(), std::ptr::null(), &hints, &mut res) };
+    if rc != 0 {
+        // SAFETY: `gai_strerror` returns a static NUL-terminated string.
+        let msg = unsafe { CStr::from_ptr(libc::gai_strerror(rc)) }
+            .to_string_lossy()
+            .into_owned();
+        return Err(std::io::Error::other(format!(
+            "DNS lookup failed for {host}: {msg}"
+        )));
+    }
+
+    let _guard = AddrInfoGuard(res);
+    let mut out = Vec::new();
+    let mut cur = res;
+    while !cur.is_null() {
+        // SAFETY: `cur` points to a valid `addrinfo` node in the linked list owned by `_guard`.
+        let ai = unsafe { &*cur };
+        if !ai.ai_addr.is_null() {
+            let ip = match ai.ai_family {
+                libc::AF_INET => {
+                    // SAFETY: `ai_family == AF_INET` guarantees `sockaddr_in` layout.
+                    let sin = unsafe { &*(ai.ai_addr as *const libc::sockaddr_in) };
+                    Some(IpAddr::V4(Ipv4Addr::from(u32::from_be(
+                        sin.sin_addr.s_addr,
+                    ))))
+                }
+                libc::AF_INET6 => {
+                    // SAFETY: `ai_family == AF_INET6` guarantees `sockaddr_in6` layout.
+                    let sin6 = unsafe { &*(ai.ai_addr as *const libc::sockaddr_in6) };
+                    Some(IpAddr::V6(Ipv6Addr::from(sin6.sin6_addr.s6_addr)))
+                }
+                _ => None,
+            };
+            if let Some(ip) = ip {
+                let sa = SocketAddr::new(ip, 0);
+                if !out.contains(&sa) {
+                    out.push(sa);
+                }
+            }
+        }
+        cur = ai.ai_next;
+    }
+    Ok(out)
+}
+
+/// Grace period to wait for the sibling address family once either IPv4 or IPv6
+/// resolves. Prevents musl's 5-second `AAAA SERVFAIL` retry from blocking or
+/// failing valid IPv4-only hosts.
+const DUAL_STACK_GRACE: Duration = Duration::from_millis(150);
+
+async fn resolve_dual_stack(host: String) -> std::io::Result<Vec<SocketAddr>> {
+    let host_v4 = host.clone();
+    let host_v6 = host.clone();
+    let mut v4_task = tokio::task::spawn_blocking(move || lookup_family(&host_v4, libc::AF_INET));
+    let mut v6_task = tokio::task::spawn_blocking(move || lookup_family(&host_v6, libc::AF_INET6));
+
+    let mut addrs: Vec<SocketAddr> = Vec::new();
+    let mut first_err: Option<std::io::Error> = None;
+
+    tokio::select! {
+        res_v4 = &mut v4_task => {
+            match res_v4 {
+                Ok(Ok(v4)) if !v4.is_empty() => {
+                    addrs.extend(v4);
+                    if let Ok(Ok(Ok(v6))) = tokio::time::timeout(DUAL_STACK_GRACE, v6_task).await {
+                        addrs.extend(v6);
+                    }
+                }
+                Ok(Err(e)) => {
+                    first_err = Some(e);
+                    if let Ok(Ok(v6)) = v6_task.await {
+                        addrs.extend(v6);
+                    }
+                }
+                _ => {
+                    if let Ok(Ok(v6)) = v6_task.await {
+                        addrs.extend(v6);
+                    }
+                }
+            }
+        }
+        res_v6 = &mut v6_task => {
+            match res_v6 {
+                Ok(Ok(v6)) if !v6.is_empty() => {
+                    addrs.extend(v6);
+                    if let Ok(Ok(Ok(v4))) = tokio::time::timeout(DUAL_STACK_GRACE, v4_task).await {
+                        addrs.extend(v4);
+                    }
+                }
+                Ok(Err(e)) => {
+                    first_err = Some(e);
+                    if let Ok(Ok(v4)) = v4_task.await {
+                        addrs.extend(v4);
+                    }
+                }
+                _ => {
+                    if let Ok(Ok(v4)) = v4_task.await {
+                        addrs.extend(v4);
+                    }
+                }
+            }
+        }
+    }
+
+    if addrs.is_empty() {
+        return Err(first_err.unwrap_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("DNS resolution returned no addresses for {host}"),
+            )
+        }));
+    }
+    Ok(addrs)
+}
+
 struct SsrfDnsResolver {
     cfg: UpstreamHttpConfig,
 }
@@ -426,17 +596,9 @@ impl Resolve for SsrfDnsResolver {
         let host = name.as_str().to_string();
         let cfg = self.cfg.clone();
         Box::pin(async move {
-            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+            let addrs = resolve_dual_stack(host)
                 .await
-                .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?
-                .collect();
-            if addrs.is_empty() {
-                return Err(Box::new(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    format!("DNS resolution returned no addresses for {host}"),
-                ))
-                    as Box<dyn std::error::Error + Send + Sync>);
-            }
+                .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
             for addr in &addrs {
                 if let Err(reason) = check_ip_allowed(addr.ip(), &cfg) {
                     return Err(Box::new(std::io::Error::new(
@@ -455,8 +617,66 @@ impl Resolve for SsrfDnsResolver {
 // ---- Pooled reqwest client + runtime bridge -------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ResolvedProxyPlan {
+    http_proxy: Option<String>,
+    https_proxy: Option<String>,
+    all_proxy: Option<String>,
+    no_proxy: Option<String>,
+}
+
+impl ResolvedProxyPlan {
+    fn is_empty(&self) -> bool {
+        self.http_proxy.is_none() && self.https_proxy.is_none() && self.all_proxy.is_none()
+    }
+}
+
+fn non_empty_env(upper: &str, lower: &str) -> Option<String> {
+    std::env::var(upper)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var(lower).ok().filter(|v| !v.is_empty()))
+}
+
+fn resolve_proxy_plan(cfg: &UpstreamHttpConfig) -> ResolvedProxyPlan {
+    if cfg.disable_env_proxy && cfg.proxy.is_none() {
+        return ResolvedProxyPlan {
+            http_proxy: None,
+            https_proxy: None,
+            all_proxy: None,
+            no_proxy: None,
+        };
+    }
+
+    let no_proxy = match &cfg.no_proxy {
+        Some(s) if s.is_empty() => None,
+        Some(s) => Some(s.clone()),
+        None => non_empty_env("NO_PROXY", "no_proxy"),
+    };
+
+    if let Some(proxy_str) = &cfg.proxy {
+        return ResolvedProxyPlan {
+            http_proxy: None,
+            https_proxy: None,
+            all_proxy: Some(normalize_proxy_url(proxy_str)),
+            no_proxy,
+        };
+    }
+
+    let http_proxy = non_empty_env("HTTP_PROXY", "http_proxy").map(|p| normalize_proxy_url(&p));
+    let https_proxy = non_empty_env("HTTPS_PROXY", "https_proxy").map(|p| normalize_proxy_url(&p));
+    let all_proxy = non_empty_env("ALL_PROXY", "all_proxy").map(|p| normalize_proxy_url(&p));
+
+    ResolvedProxyPlan {
+        http_proxy,
+        https_proxy,
+        all_proxy,
+        no_proxy,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ClientKey {
-    proxy: Option<String>,
+    proxy: ResolvedProxyPlan,
     timeout_ms: u64,
     connect_timeout_ms: u64,
     ssrf: SsrfIpPolicy,
@@ -478,12 +698,27 @@ fn normalize_proxy_url(proxy: &str) -> String {
     }
 }
 
+fn format_error_chain(err: &dyn std::error::Error) -> String {
+    let mut out = err.to_string();
+    let mut cur = err.source();
+    while let Some(src) = cur {
+        let s = src.to_string();
+        if !out.contains(&s) {
+            out.push_str(": ");
+            out.push_str(&s);
+        }
+        cur = src.source();
+    }
+    out
+}
+
 fn client_for(cfg: &UpstreamHttpConfig) -> Result<reqwest::Client, String> {
     static POOL: OnceLock<Mutex<HashMap<ClientKey, reqwest::Client>>> = OnceLock::new();
     ensure_rustls_provider();
 
+    let proxy_plan = resolve_proxy_plan(cfg);
     let key = ClientKey {
-        proxy: cfg.proxy.clone(),
+        proxy: proxy_plan.clone(),
         timeout_ms: cfg.effective_timeout().as_millis() as u64,
         connect_timeout_ms: cfg.effective_connect_timeout().as_millis() as u64,
         ssrf: SsrfIpPolicy::from_config(cfg),
@@ -502,11 +737,31 @@ fn client_for(cfg: &UpstreamHttpConfig) -> Result<reqwest::Client, String> {
         .redirect(RedirectPolicy::none())
         .dns_resolver(Arc::new(SsrfDnsResolver { cfg: cfg.clone() }));
 
-    if let Some(proxy_str) = &cfg.proxy {
-        let proxy_url = normalize_proxy_url(proxy_str);
-        let proxy = reqwest::Proxy::all(&proxy_url)
-            .map_err(|e| format!("invalid proxy \"{proxy_str}\": {e}"))?;
-        builder = builder.proxy(proxy);
+    if proxy_plan.is_empty() {
+        builder = builder.no_proxy();
+    } else {
+        let np = proxy_plan
+            .no_proxy
+            .as_deref()
+            .and_then(reqwest::NoProxy::from_string);
+        if let Some(http_url) = &proxy_plan.http_proxy {
+            let proxy = reqwest::Proxy::http(http_url)
+                .map_err(|e| format!("invalid HTTP proxy \"{http_url}\": {e}"))?
+                .no_proxy(np.clone());
+            builder = builder.proxy(proxy);
+        }
+        if let Some(https_url) = &proxy_plan.https_proxy {
+            let proxy = reqwest::Proxy::https(https_url)
+                .map_err(|e| format!("invalid HTTPS proxy \"{https_url}\": {e}"))?
+                .no_proxy(np.clone());
+            builder = builder.proxy(proxy);
+        }
+        if let Some(all_url) = &proxy_plan.all_proxy {
+            let proxy = reqwest::Proxy::all(all_url)
+                .map_err(|e| format!("invalid proxy \"{all_url}\": {e}"))?
+                .no_proxy(np);
+            builder = builder.proxy(proxy);
+        }
     }
 
     let client = builder
@@ -640,7 +895,7 @@ pub async fn fetch_async(url: &str, opts: &FetchOptions<'_>) -> FetchResult {
         let response = match client.get(current.clone()).headers(headers).send().await {
             Ok(r) => r,
             Err(e) => {
-                let msg = e.to_string();
+                let msg = format_error_chain(&e);
                 if opts.log_warnings {
                     eprintln!("tile-proxy-rs: Upstream fetch failed ({current}): {msg}");
                 }
@@ -680,6 +935,9 @@ pub async fn fetch_async(url: &str, opts: &FetchOptions<'_>) -> FetchResult {
         }
 
         if status >= 400 {
+            if status >= 500 && opts.log_warnings {
+                eprintln!("tile-proxy-rs: Upstream server error ({current}): status={status}");
+            }
             return FetchResult::http_error(status);
         }
 
@@ -706,9 +964,16 @@ pub async fn fetch_async(url: &str, opts: &FetchOptions<'_>) -> FetchResult {
         }
 
         match response.bytes().await {
-            Ok(bytes) => return FetchResult::ok(bytes.to_vec(), status),
+            Ok(bytes) => {
+                if bytes.is_empty() && opts.log_warnings {
+                    eprintln!(
+                        "tile-proxy-rs: Upstream returned an empty body ({current}): status={status}"
+                    );
+                }
+                return FetchResult::ok(bytes.to_vec(), status);
+            }
             Err(e) => {
-                let msg = e.to_string();
+                let msg = format_error_chain(&e);
                 if opts.log_warnings {
                     eprintln!("tile-proxy-rs: Upstream body read failed ({current}): {msg}");
                 }
@@ -755,6 +1020,7 @@ mod tests {
     fn upstream_http_config_matches_php_guzzle_options() {
         let cfg = UpstreamHttpConfig::from_value(Some(&json!({
             "proxy": "tcp://proxy.example.test:8080",
+            "noProxy": [".internal.test", "localhost"],
             "timeout": 12,
             "connect_timeout": 3,
             "allow_redirects": false,
@@ -765,6 +1031,8 @@ mod tests {
             }
         })));
         assert_eq!(cfg.proxy.as_deref(), Some("tcp://proxy.example.test:8080"));
+        assert_eq!(cfg.no_proxy.as_deref(), Some(".internal.test,localhost"));
+        assert!(!cfg.disable_env_proxy);
         assert_eq!(cfg.timeout, Some(12.0));
         assert_eq!(cfg.connect_timeout, Some(3.0));
         assert!(!cfg.allow_redirects);
@@ -775,6 +1043,60 @@ mod tests {
             .headers
             .contains(&("User-Agent".into(), "tile-proxy-test".into())));
         assert!(cfg.headers.contains(&("X-Retry".into(), "2".into())));
+
+        let direct = UpstreamHttpConfig::from_value(Some(&json!({ "proxy": false })));
+        assert_eq!(direct.proxy, None);
+        assert!(direct.disable_env_proxy);
+        assert!(resolve_proxy_plan(&direct).is_empty());
+
+        let with_proxy = UpstreamHttpConfig {
+            proxy: Some("http://proxy.example.test:8080/".into()),
+            no_proxy: Some(".internal.example,localhost".into()),
+            ..Default::default()
+        };
+        let plan = resolve_proxy_plan(&with_proxy);
+        assert_eq!(
+            plan.all_proxy.as_deref(),
+            Some("http://proxy.example.test:8080/")
+        );
+        assert_eq!(
+            plan.no_proxy.as_deref(),
+            Some(".internal.example,localhost")
+        );
+    }
+
+    #[test]
+    fn empty_body_is_not_success() {
+        let empty = FetchResult::ok(Vec::new(), 200);
+        assert!(!empty.is_success());
+        let nonempty = FetchResult::ok(vec![1], 200);
+        assert!(nonempty.is_success());
+    }
+
+    #[test]
+    fn dual_stack_lookup_resolves_localhost_and_enforces_ssrf() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let addrs = rt
+            .block_on(resolve_dual_stack("localhost".to_string()))
+            .unwrap();
+        assert!(!addrs.is_empty());
+        assert!(addrs.iter().all(|a| a.ip().is_loopback()));
+
+        let blocked_cfg = UpstreamHttpConfig::default();
+        assert!(addrs
+            .iter()
+            .all(|a| check_ip_allowed(a.ip(), &blocked_cfg).is_err()));
+
+        let allowed_cfg = UpstreamHttpConfig {
+            allow_loopback: true,
+            ..Default::default()
+        };
+        assert!(addrs
+            .iter()
+            .all(|a| check_ip_allowed(a.ip(), &allowed_cfg).is_ok()));
     }
 
     #[test]

@@ -115,8 +115,8 @@ fn merge_with_missing_overlay_is_skipped_gracefully() {
     assert_eq!(r.body.unwrap(), std::fs::read(d.path("base.png")).unwrap());
     assert_eq!(
         r.cache_browser_ttl,
-        Some(3600),
-        "a failed merge keeps the base TTL"
+        Some(300),
+        "a failed merge shortens the browser TTL to cacheBrowserTtlFail (tile-proxy 2.8.0)"
     );
 }
 
@@ -303,7 +303,7 @@ fn metadata_cooldowns_follow_src_op() {
     let r = svc.handle(&q("z=3&x=1&y=2"), None, n).unwrap();
     assert_eq!(r.cache_browser_ttl, Some(3600));
     assert_eq!(svc.stats.upstream_fetches.load(Ordering::Relaxed), 0);
-    // cooldown expired: stale (ttl 0) → refresh attempt → file missing → stale copy, metadata untouched
+    // cooldown expired: stale (ttl 0) → refresh attempt → file missing → stale copy with fail TTL + last5xx
     std::fs::write(
         d.path("cache/3/1/2-.metadata"),
         format!("{{\"|osm|last4xx\":{}}}", n - 7200),
@@ -311,6 +311,7 @@ fn metadata_cooldowns_follow_src_op() {
     .unwrap();
     let r = svc.handle(&q("z=3&x=1&y=2"), None, n + 5).unwrap();
     assert_eq!(r.body.as_deref(), Some(&b"cached"[..]));
+    assert_eq!(r.cache_browser_ttl, Some(77));
     assert_eq!(svc.stats.upstream_fetches.load(Ordering::Relaxed), 1);
 }
 

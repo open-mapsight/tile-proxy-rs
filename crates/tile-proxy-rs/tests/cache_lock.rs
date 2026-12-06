@@ -12,9 +12,14 @@ use tile_proxy_rs::error::ProxyError;
 use tile_proxy_rs::lock::{set_file_times, FileLock};
 use tile_proxy_rs::tile::{LockMode, TileService};
 
+fn fixture_tile() -> Vec<u8> {
+    // Image sources are validated before caching (tile-proxy 2.8.0), so the fixture is a real PNG.
+    solid_png(1, 1, 0, 0, 0, 0)
+}
+
 fn setup() -> TempDir {
     let d = TempDir::new("lock");
-    std::fs::write(d.path("tile"), b"tile").unwrap();
+    std::fs::write(d.path("tile"), fixture_tile()).unwrap();
     d
 }
 
@@ -36,10 +41,11 @@ fn tile_request_can_wait_beyond_the_old_lock_budget() {
         started.elapsed() >= Duration::from_millis(2_500),
         "must have waited for the other process"
     );
-    assert_eq!(resp.body.as_deref(), Some(&b"tile"[..]));
+    let expected = fixture_tile();
+    assert_eq!(resp.body.as_deref(), Some(expected.as_slice()));
     assert_eq!(
         std::fs::read(d.path("cache/0/0/0-source-0")).unwrap(),
-        b"tile"
+        expected
     );
     worker.finish();
 }
@@ -169,8 +175,9 @@ fn cache_hit_updates_metadata_access_time_without_refreshing_tile() {
     set_file_times(&metadata_path(&d), old, old).unwrap();
     std::fs::remove_file(d.path("tile")).unwrap();
 
+    let expected = fixture_tile();
     let resp = svc.handle(&q(ZXY), None, now()).unwrap();
-    assert_eq!(resp.body.as_deref(), Some(&b"tile"[..]));
+    assert_eq!(resp.body.as_deref(), Some(expected.as_slice()));
     assert_eq!(mtime(&tile), old, "a warm hit must not rewrite the tile");
     assert!(
         mtime(&metadata_path(&d)) > old,
@@ -193,9 +200,10 @@ fn cache_hit_updates_metadata_access_time_without_refreshing_tile() {
 fn lock_free_hit_skips_touch_but_miss_falls_back_to_locked_write() {
     let d = setup();
     let svc = TileService::new(lock_test_config(&d, 0.5), LockMode::LockFree);
+    let expected = fixture_tile();
     // miss → locked fallback → fetch + checkpoint + metadata created
     let first = svc.handle(&q(ZXY), None, now()).unwrap();
-    assert_eq!(first.body.as_deref(), Some(&b"tile"[..]));
+    assert_eq!(first.body.as_deref(), Some(expected.as_slice()));
     assert!(metadata_path(&d).exists());
     assert_eq!(
         svc.stats
@@ -216,7 +224,7 @@ fn lock_free_hit_skips_touch_but_miss_falls_back_to_locked_write() {
         "lock-free hit waited {:?}",
         start.elapsed()
     );
-    assert_eq!(hit.body.as_deref(), Some(&b"tile"[..]));
+    assert_eq!(hit.body.as_deref(), Some(expected.as_slice()));
     assert_eq!(
         mtime(&metadata_path(&d)),
         old,
@@ -245,9 +253,10 @@ fn concurrent_requests_for_one_cold_tile_fetch_upstream_once() {
             std::thread::spawn(move || svc.handle(&q(ZXY), None, now()).unwrap())
         })
         .collect();
+    let expected = fixture_tile();
     for t in threads {
         let r = t.join().unwrap();
-        assert_eq!(r.body.as_deref(), Some(&b"tile"[..]));
+        assert_eq!(r.body.as_deref(), Some(expected.as_slice()));
     }
     assert_eq!(
         svc.stats
@@ -293,7 +302,7 @@ fn yolo_on_lock_timeout_proceeds_without_the_lock() {
         .unwrap()
         .unwrap();
     let r = svc.handle(&q(ZXY), None, now()).unwrap();
-    assert_eq!(r.body.as_deref(), Some(&b"tile"[..]));
+    assert_eq!(r.body.as_deref(), Some(fixture_tile().as_slice()));
 }
 
 #[test]

@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "tile-bench"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "httpdate",
  "libc",
@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "tile-proxy-rs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "crc32fast",

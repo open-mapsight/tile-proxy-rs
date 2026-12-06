@@ -475,15 +475,9 @@ fn rewrite_style(
     let style_url = upstream_style_url(scfg, style_name)?;
 
     // OL ignores the glyphs URL and otherwise silently loads fonts from jsDelivr.
-    // Always replace upstream metadata, including when no fallback faces are configured.
-    let webfonts_tpl = public_url(
-        cfg,
-        &format!(
-            "fonts/{}/{{font-family}}/{{fontweight}}{{-fontstyle}}.css",
-            rawurlencode(style_name)
-        ),
-    );
-    {
+    // Emit the same-origin template unless explicitly opted out via `"olWebfonts": false`.
+    let emit_ol_webfonts = !matches!(scfg.get("olWebfonts"), Some(Value::Bool(false)));
+    if emit_ol_webfonts || scfg.get("attribution").is_some_and(|v| !v.is_null()) {
         let meta = style
             .entry("metadata".to_string())
             .or_insert_with(|| Value::Object(Map::new()));
@@ -491,7 +485,16 @@ fn rewrite_style(
             *meta = Value::Object(Map::new());
         }
         if let Some(m) = meta.as_object_mut() {
-            m.insert("ol:webfonts".into(), Value::String(webfonts_tpl));
+            if emit_ol_webfonts {
+                let webfonts_tpl = public_url(
+                    cfg,
+                    &format!(
+                        "fonts/{}/{{font-family}}/{{fontweight}}{{-fontstyle}}.css",
+                        rawurlencode(style_name)
+                    ),
+                );
+                m.insert("ol:webfonts".into(), Value::String(webfonts_tpl));
+            }
             if let Some(attr) = scfg.get("attribution").filter(|v| !v.is_null()) {
                 m.insert("mapsight:attribution".into(), attr.clone());
             }

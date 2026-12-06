@@ -203,6 +203,7 @@ impl TileService {
         let mut meta = Metadata::new(&meta_path);
         let mut ctx = self.ctx(now, false);
         let ops = self.ops();
+        let mut meta_saved = false;
         let result = (|| {
             let mut res =
                 run_pipeline(&ops, args, cache_path, &Scope::root(), &mut meta, &mut ctx)?;
@@ -212,6 +213,7 @@ impl TileService {
             res.checkpoint_cache(&ctx)?;
             meta.save()
                 .map_err(|e| ProxyError::runtime(e.to_string()))?;
+            meta_saved = true;
             lock::touch(Path::new(&meta_path)).map_err(|_| {
                 ProxyError::runtime(format!(
                     "Could not update cache access time \"{meta_path}\""
@@ -220,6 +222,10 @@ impl TileService {
             self.stats.touches.fetch_add(1, Ordering::Relaxed);
             Ok(build_tile_response(&mut res, ims))
         })();
+        if !meta_saved && meta.is_dirty() {
+            // Keep failure cooldowns recorded before the request failed (tile-proxy 2.8.0).
+            let _ = meta.save();
+        }
         self.stats
             .upstream_fetches
             .fetch_add(ctx.fetches as u64, Ordering::Relaxed);

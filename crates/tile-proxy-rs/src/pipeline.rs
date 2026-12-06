@@ -309,6 +309,13 @@ pub fn run_pipeline(
     }
 }
 
+/// Client errors treated as temporary failures (`SrcOp::TEMPORARY_CLIENT_ERRORS`).
+const TEMPORARY_CLIENT_ERRORS: &[u16] = &[408, 425, 429];
+
+fn min_browser_ttl(current: Option<i64>, fail_ttl: i64) -> Option<i64> {
+    current.map(|c| c.min(fail_ttl))
+}
+
 /// `SrcOp::__invoke()`
 fn src_op(
     cfg: &Map<String, Value>,
@@ -333,8 +340,8 @@ fn src_op(
         if let Some(t) = res.scope.get_int(meta, "last5xx") {
             let ttl = opt_int(cfg.get("cacheServer5xxTtl")).unwrap_or(300);
             if now - ttl < t {
-                res.cache_browser_ttl =
-                    Some(opt_int(cfg.get("cacheBrowserTtlFail")).unwrap_or(300));
+                let fail_ttl = opt_int(cfg.get("cacheBrowserTtlFail")).unwrap_or(300);
+                res.cache_browser_ttl = min_browser_ttl(res.cache_browser_ttl, fail_ttl);
                 break 'check false;
             }
         }
@@ -370,22 +377,37 @@ fn src_op(
             log_warnings: ctx.log_errors,
         };
         let fetched = upstream::fetch_with_options(&url, &opts);
-        if fetched.is_success() {
-            if let Some(body) = fetched.body {
-                res.set_data(body);
-            }
+        let mut body = if fetched.is_success() {
+            fetched.body
         } else {
-            match fetched.status_code {
-                Some(code) if (400..=499).contains(&code) => {
-                    res.scope.set_int(meta, "last4xx", now)
+            None
+        };
+        if let Some(ref bytes) = body {
+            if mime_type.is_some_and(mime::is_supported_image) && !mime::is_decodable_image(bytes) {
+                if ctx.log_errors {
+                    eprintln!(
+                        "tile-proxy-rs: Upstream image could not be decoded ({url}): mimeType={}",
+                        mime_type.unwrap_or_default()
+                    );
                 }
-                Some(code) if (500..=599).contains(&code) => {
-                    res.scope.set_int(meta, "last5xx", now);
-                    res.cache_browser_ttl =
-                        Some(opt_int(cfg.get("cacheBrowserTtlFail")).unwrap_or(300));
-                }
-                _ => {}
+                body = None;
             }
+        }
+
+        if let Some(bytes) = body {
+            res.set_data(bytes);
+        } else if matches!(
+            fetched.status_code,
+            Some(code) if (400..=499).contains(&code) && !TEMPORARY_CLIENT_ERRORS.contains(&code)
+        ) {
+            res.scope.set_int(meta, "last4xx", now);
+        } else {
+            // Temporary failure: 5xx, 408/425/429, transport error or timeout, unexpected
+            // content type, empty or undecodable body. A stale cached copy is still served;
+            // the source is retried after `cacheServer5xxTtl`.
+            res.scope.set_int(meta, "last5xx", now);
+            let fail_ttl = opt_int(cfg.get("cacheBrowserTtlFail")).unwrap_or(300);
+            res.cache_browser_ttl = min_browser_ttl(res.cache_browser_ttl, fail_ttl);
         }
     }
     Ok(())
@@ -512,7 +534,16 @@ fn merge_op(
     let sub_ops = php::array_values(cfg.get("ops").unwrap_or(&empty)).unwrap_or_default();
     let cache_path = res.cache_path.clone();
     let mut sub = run_pipeline(&sub_ops, &res.req, &cache_path, &res.scope, meta, ctx)?;
-    if sub.failure.is_some() {
+    if let Some(ref err) = sub.failure {
+        if ctx.log_errors {
+            let name = cfg
+                .get("cacheServerName")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            eprintln!("tile-proxy-rs: Merge source failed ({name}): {err}");
+        }
+        let fail_ttl = opt_int(cfg.get("cacheBrowserTtlFail")).unwrap_or(300);
+        res.cache_browser_ttl = min_browser_ttl(res.cache_browser_ttl, fail_ttl);
         return Ok(());
     }
     sub.checkpoint_cache(ctx)?;
