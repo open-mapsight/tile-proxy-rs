@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/tile-proxy-rs", "crates/tile-bench"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+publish = false
+
+[profile.release]
+opt-level = 3
+debug = 0
+codegen-units = 4
+lto = "thin"

@@ -1,0 +1,31 @@
+[package]
+name = "tile-proxy-rs"
+description = "Rust HTTP/HTTPS, WMS, raster-pipeline, and Mapbox/MapLibre style tile proxy compatible with PHP tile-proxy"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "tile_proxy_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tile-proxy-rs"
+path = "src/bin/tile-proxy-rs.rs"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "signal", "time", "sync"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+flate2 = "1"
+crc32fast = "1"
+httpdate = "1"
+libc = "0.2"
+sha1_smol = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+url = "2"
+regex = "1"
+ipnet = "2"
+

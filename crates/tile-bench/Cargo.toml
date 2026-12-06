@@ -1,0 +1,18 @@
+[package]
+name = "tile-bench"
+description = "Deterministic tile-proxy cache corpus generator + loopback HTTP benchmark/parity harness"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "tile-bench"
+path = "src/main.rs"
+
+[dependencies]
+tile-proxy-rs = { path = "../tile-proxy-rs" }
+serde_json = { version = "1", features = ["preserve_order"] }
+httpdate = "1"
+libc = "0.2"
+sha1_smol = "1"
