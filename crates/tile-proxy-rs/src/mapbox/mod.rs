@@ -554,24 +554,58 @@ fn rewrite_style(
         }
     }
 
-    if let Some(Value::String(sprite)) = style
+    if let Some(sprite_val) = style
         .get("sprite")
         .filter(|v| !php::is_empty(Some(v)))
         .cloned()
     {
-        let sprite_url = resolve_url(&sprite, &style_url)?;
-        assert_allowed_upstream_url(scfg, &sprite_url)?;
-        style.insert(
-            "sprite".into(),
-            Value::String(public_url(
-                cfg,
-                &format!(
-                    "sprites/{}/{}",
-                    rawurlencode(style_name),
-                    base64url_encode(sprite_url.as_bytes())
-                ),
-            )),
-        );
+        match sprite_val {
+            Value::String(sprite) => {
+                let sprite_url = resolve_url(&sprite, &style_url)?;
+                assert_allowed_upstream_url(scfg, &sprite_url)?;
+                style.insert(
+                    "sprite".into(),
+                    Value::String(public_url(
+                        cfg,
+                        &format!(
+                            "sprites/{}/{}",
+                            rawurlencode(style_name),
+                            base64url_encode(sprite_url.as_bytes())
+                        ),
+                    )),
+                );
+            }
+            Value::Array(mut entries) => {
+                for entry in &mut entries {
+                    let Some(obj) = entry.as_object_mut() else {
+                        continue;
+                    };
+                    let Some(url) = obj
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                    else {
+                        continue;
+                    };
+                    let sprite_url = resolve_url(&url, &style_url)?;
+                    assert_allowed_upstream_url(scfg, &sprite_url)?;
+                    obj.insert(
+                        "url".into(),
+                        Value::String(public_url(
+                            cfg,
+                            &format!(
+                                "sprites/{}/{}",
+                                rawurlencode(style_name),
+                                base64url_encode(sprite_url.as_bytes())
+                            ),
+                        )),
+                    );
+                }
+                style.insert("sprite".into(), Value::Array(entries));
+            }
+            _ => {}
+        }
     }
 
     if let Some(Value::String(glyphs)) = style
@@ -776,6 +810,326 @@ fn decode_b64_url(s: &str) -> ProxyResult<String> {
         .ok_or_else(|| ProxyError::user("Invalid encoded asset URL"))
 }
 
+fn parse_sprite_filename(filename: &str) -> Option<(&str, &str, &str)> {
+    let (stem, ext) = filename.rsplit_once('.')?;
+    if ext != "json" && ext != "png" {
+        return None;
+    }
+    let (b64, scale_suffix) = if let Some((prefix, suffix)) = stem.rsplit_once('@') {
+        if matches!(suffix, "2x" | "3x" | "4x") {
+            (prefix, &stem[prefix.len()..])
+        } else {
+            return None;
+        }
+    } else {
+        (stem, "")
+    };
+    if !b64_segment(b64) {
+        return None;
+    }
+    Some((b64, scale_suffix, ext))
+}
+
+fn build_glyph_font_map(
+    style_cfg: &Map<String, Value>,
+) -> ProxyResult<std::collections::HashMap<String, Vec<String>>> {
+    let mut map: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+
+    if let Some(gfm) = style_cfg.get("glyphFontMap").filter(|v| !v.is_null()) {
+        let obj = gfm.as_object().ok_or_else(|| {
+            ProxyError::runtime(
+                "Invalid glyphFontMap: expected an object mapping requested font names to upstream font names",
+            )
+        })?;
+        for (requested, targets) in obj {
+            if requested.is_empty() {
+                return Err(ProxyError::runtime(
+                    "Invalid glyphFontMap: font keys must be non-empty strings",
+                ));
+            }
+            let target_list: Vec<&Value> = match targets {
+                Value::String(_) => vec![targets],
+                Value::Array(arr) if !arr.is_empty() => arr.iter().collect(),
+                _ => return Err(ProxyError::runtime(
+                    "Invalid glyphFontMap: targets must be a non-empty string or list of strings",
+                )),
+            };
+            let entry = map.entry(requested.clone()).or_default();
+            for t in target_list {
+                let s = t.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+                    ProxyError::runtime("Invalid glyphFontMap: targets must be non-empty strings")
+                })?;
+                if !entry.iter().any(|existing| existing == s) {
+                    entry.push(s.to_string());
+                }
+            }
+        }
+    }
+
+    if let Some(transforms) = style_cfg.get("transforms").and_then(Value::as_array) {
+        for transform in transforms {
+            let Some(obj) = transform.as_object() else {
+                continue;
+            };
+            if obj.get("op").and_then(Value::as_str) != Some("mapFonts") {
+                continue;
+            }
+            let Some(fonts) = obj.get("fonts").and_then(Value::as_object) else {
+                continue;
+            };
+            for (from, to_val) in fonts {
+                let Some(to) = to_val.as_str() else {
+                    continue;
+                };
+                if from.is_empty() || to.is_empty() || from == to {
+                    continue;
+                }
+                let entry = map.entry(to.to_string()).or_default();
+                if !entry.iter().any(|existing| existing == from) {
+                    entry.push(from.clone());
+                }
+            }
+        }
+    }
+
+    Ok(map)
+}
+
+fn resolve_glyph_fontstack_candidates(
+    style_cfg: &Map<String, Value>,
+    fontstack: &str,
+) -> ProxyResult<Vec<String>> {
+    let reverse_map = build_glyph_font_map(style_cfg)?;
+    if reverse_map.is_empty() {
+        return Ok(vec![fontstack.to_string()]);
+    }
+
+    let parts: Vec<&str> = fontstack.split(',').map(str::trim).collect();
+    let mut has_mapped_part = false;
+    let mut part_candidates: Vec<Vec<String>> = Vec::with_capacity(parts.len());
+
+    for part in parts {
+        if let Some(targets) = reverse_map.get(part) {
+            has_mapped_part = true;
+            part_candidates.push(targets.clone());
+        } else {
+            part_candidates.push(vec![part.to_string()]);
+        }
+    }
+
+    if !has_mapped_part {
+        return Ok(vec![fontstack.to_string()]);
+    }
+
+    const MAX_CANDIDATES: usize = 8;
+    let mut combinations: Vec<Vec<String>> = vec![Vec::new()];
+    for options in part_candidates {
+        let mut next: Vec<Vec<String>> = Vec::new();
+        'outer: for prefix in &combinations {
+            for option in &options {
+                let mut combo = prefix.clone();
+                combo.push(option.clone());
+                next.push(combo);
+                if next.len() >= MAX_CANDIDATES {
+                    break 'outer;
+                }
+            }
+        }
+        combinations = next;
+    }
+
+    let mut candidates: Vec<String> = Vec::new();
+    for combo in combinations {
+        let mut deduped: Vec<String> = Vec::new();
+        for item in combo {
+            if !deduped.contains(&item) {
+                deduped.push(item);
+            }
+        }
+        let joined = deduped.join(",");
+        if !joined.is_empty() && !candidates.contains(&joined) {
+            candidates.push(joined);
+        }
+    }
+
+    if !candidates.iter().any(|c| c == fontstack) {
+        candidates.push(fontstack.to_string());
+    }
+
+    Ok(candidates)
+}
+
+fn local_glyph_templates(style_cfg: &Map<String, Value>) -> ProxyResult<Vec<String>> {
+    let Some(val) = style_cfg.get("localGlyphs").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let check = |s: &str| -> ProxyResult<String> {
+        if !s.starts_with("file://") {
+            return Err(ProxyError::runtime(
+                "Invalid localGlyphs: templates must use file:// URLs",
+            ));
+        }
+        Ok(s.to_string())
+    };
+    match val {
+        Value::Bool(false) => Ok(Vec::new()),
+        Value::String(s) if !s.is_empty() => Ok(vec![check(s)?]),
+        Value::Array(arr) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let s = item.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+                    ProxyError::runtime(
+                        "Invalid localGlyphs: expected a file:// URL template string or list of strings",
+                    )
+                })?;
+                out.push(check(s)?);
+            }
+            Ok(out)
+        }
+        _ => Err(ProxyError::runtime(
+            "Invalid localGlyphs: expected a file:// URL template string or list of strings",
+        )),
+    }
+}
+
+fn is_safe_local_glyph_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg != "."
+        && seg != ".."
+        && !seg.contains('/')
+        && !seg.contains('\\')
+        && !seg.contains('\0')
+}
+
+fn try_read_local_glyph(
+    style_cfg: &Map<String, Value>,
+    fontstack: &str,
+    range: &str,
+) -> ProxyResult<Option<(Vec<u8>, Option<i64>)>> {
+    let templates = local_glyph_templates(style_cfg)?;
+    if templates.is_empty() || !is_safe_local_glyph_segment(range) {
+        return Ok(None);
+    }
+
+    let mut font_candidates: Vec<&str> = Vec::new();
+    if is_safe_local_glyph_segment(fontstack) {
+        font_candidates.push(fontstack);
+    }
+    if fontstack.contains(',') {
+        for part in fontstack.split(',').map(str::trim) {
+            if is_safe_local_glyph_segment(part) && !font_candidates.contains(&part) {
+                font_candidates.push(part);
+            }
+        }
+    }
+
+    for template in &templates {
+        for candidate_font in &font_candidates {
+            let url = if template.starts_with("file://") {
+                template
+                    .replace("{fontstack}", candidate_font)
+                    .replace("{range}", range)
+            } else {
+                template
+                    .replace("{fontstack}", &rawurlencode(candidate_font))
+                    .replace("{range}", &rawurlencode(range))
+            };
+            assert_allowed_upstream_url(style_cfg, &url)?;
+            let Some(path) = url.strip_prefix("file://") else {
+                continue;
+            };
+            match std::fs::read(path) {
+                Ok(bytes) if !bytes.is_empty() => {
+                    return Ok(Some((bytes, file_mtime(path))));
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => {}
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+pub fn fetch_first_with_cache_opts(
+    cfg: &ProxyConfig,
+    style: &str,
+    style_cfg: &Map<String, Value>,
+    ty: &str,
+    upstream_urls: &[String],
+    now: i64,
+    opts: MapboxOptions,
+) -> ProxyResult<(Vec<u8>, Option<i64>)> {
+    if upstream_urls.len() == 1 {
+        return fetch_with_cache_opts(cfg, style, style_cfg, ty, &upstream_urls[0], now, opts);
+    }
+
+    let ttl = cache_ttl(style_cfg, ty);
+    let alternates = alternate_content_types_for(cfg, style_cfg, ty);
+    let mut prepared: Vec<(&str, String)> = Vec::with_capacity(upstream_urls.len());
+
+    for upstream_url in upstream_urls {
+        assert_allowed_upstream_url(style_cfg, upstream_url)?;
+        let path = cache_file_path(cfg, style, ty, upstream_url)?;
+        if let Some(mtime) = file_mtime(&path) {
+            if now - mtime <= ttl {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    return Ok((bytes, Some(mtime)));
+                }
+            }
+        }
+        prepared.push((upstream_url.as_str(), path));
+    }
+
+    let mut http_cfg = UpstreamHttpConfig::from_value(cfg.upstream_http());
+    if opts.allow_loopback_upstream {
+        http_cfg.allow_loopback = true;
+    }
+
+    for (upstream_url, path) in &prepared {
+        let _guard = cache_stripe(path).lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mtime) = file_mtime(path) {
+            if now - mtime <= ttl {
+                if let Ok(bytes) = std::fs::read(path) {
+                    return Ok((bytes, Some(mtime)));
+                }
+            }
+        }
+        let expected_ct = expected_content_type_for(ty, upstream_url);
+        let fetch_opts = FetchOptions {
+            http: http_cfg.clone(),
+            accept_mime_type: expected_ct,
+            expected_content_type: expected_ct,
+            alternate_content_types: &alternates,
+            style_policy: Some(style_cfg),
+            log_warnings: false,
+        };
+        let fetched = upstream::fetch_with_options(upstream_url, &fetch_opts);
+        if fetched.is_success() {
+            let body = fetched.body.unwrap_or_default();
+            write_cache_file(path, &body)?;
+            return Ok((body, file_mtime(path)));
+        }
+    }
+
+    for (_, path) in &prepared {
+        if let Ok(stale) = std::fs::read(path) {
+            return Ok((stale, file_mtime(path)));
+        }
+    }
+
+    if cfg.log_errors {
+        eprintln!(
+            "tile-proxy-rs: Upstream glyph fetch failed for all {} candidates: {}",
+            upstream_urls.len(),
+            upstream_urls.join(", ")
+        );
+    }
+
+    Err(ProxyError::user("Could not fetch upstream map asset"))
+}
+
 /// `MapboxStyleProxy::handleRequest()` with default options.
 pub fn handle_request(
     cfg: &ProxyConfig,
@@ -899,13 +1253,9 @@ pub fn handle_request_with_options(
         }
     }
 
-    // sprites/{style}/{b64}.(json|png)
+    // sprites/{style}/{b64}(@[2-4]x)?.(json|png)
     if segs.len() == 3 && segs[0] == "sprites" && !segs[1].is_empty() {
-        let (stem, ext) = match segs[2].rsplit_once('.') {
-            Some((s, e)) if e == "json" || e == "png" => (s, e),
-            _ => ("", ""),
-        };
-        if b64_segment(stem) {
+        if let Some((stem, scale_suffix, ext)) = parse_sprite_filename(segs[2]) {
             let style = rawurldecode(segs[1]);
             let base_url = decode_b64_url(stem)?;
             let scfg = style_cfg(cfg, &style)?;
@@ -914,7 +1264,7 @@ pub fn handle_request_with_options(
                 &style,
                 scfg,
                 "sprite",
-                &format!("{base_url}.{ext}"),
+                &format!("{base_url}{scale_suffix}.{ext}"),
                 now,
                 opts,
             )?;
@@ -937,17 +1287,40 @@ pub fn handle_request_with_options(
             let fontstack = rawurldecode(&fontstack_raw);
             let range = rawurldecode(&last[..last.len() - 4]);
             let scfg = style_cfg(cfg, &style)?;
-            let url = if template.starts_with("file://") {
-                template
-                    .replace("{fontstack}", &fontstack)
-                    .replace("{range}", &range)
-            } else {
-                template
-                    .replace("{fontstack}", &rawurlencode(&fontstack))
-                    .replace("{range}", &rawurlencode(&range))
-            };
-            let (bytes, mtime) =
-                fetch_with_cache_opts(cfg, &style, scfg, "glyph", &url, now, opts)?;
+
+            if let Some((bytes, mtime)) = try_read_local_glyph(scfg, &fontstack, &range)? {
+                return Ok(response(
+                    bytes,
+                    mtime,
+                    "application/x-protobuf",
+                    cache_ttl(scfg, "glyph"),
+                ));
+            }
+
+            let mut candidate_urls = Vec::new();
+            for candidate_fontstack in resolve_glyph_fontstack_candidates(scfg, &fontstack)? {
+                let url = if template.starts_with("file://") {
+                    template
+                        .replace("{fontstack}", &candidate_fontstack)
+                        .replace("{range}", &range)
+                } else {
+                    template
+                        .replace("{fontstack}", &rawurlencode(&candidate_fontstack))
+                        .replace("{range}", &rawurlencode(&range))
+                };
+                assert_allowed_upstream_url(scfg, &url)?;
+                candidate_urls.push(url);
+            }
+
+            let (bytes, mtime) = fetch_first_with_cache_opts(
+                cfg,
+                &style,
+                scfg,
+                "glyph",
+                &candidate_urls,
+                now,
+                opts,
+            )?;
             return Ok(response(
                 bytes,
                 mtime,
