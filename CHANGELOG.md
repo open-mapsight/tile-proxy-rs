@@ -2,6 +2,13 @@
 
 All notable changes to `tile-proxy-rs` are documented in this file.
 
+## [0.2.0] - 2026-12-22
+
+### Added
+- **HiDPI sprites and multi-sprite array rewriting (`mapbox/`):** Supports `@2x`, `@3x`, and `@4x` `.json`/`.png` sprite suffixes and rewrites MapLibre GL multi-source `sprite` arrays (`[{"id": ..., "url": ...}]`) to same-origin proxy URLs (parity with `open-mapsight/tile-proxy` `feat/maplibre-native-sprites-glyphs`).
+- **Reverse-`mapFonts` & `glyphFontMap` PBF glyph resolution:** Automatically reverse-maps `mapFonts` targets back to upstream fontstack candidates (with optional `glyphFontMap` overrides) and fetches the first succeeding upstream PBF with striped caching and stale fallback.
+- **Local SDF PBF glyph overrides (`localGlyphs`):** Optional per-style `file://` URL template (validated against `allowedSchemes` / `allowedPathPrefixes` and segment traversal checks) to serve local SDF `.pbf` glyph packs when present and seamlessly fall back to upstream PBF candidates for missing ranges or fonts.
+
 ## [0.1.1] - 2026-12-06
 
 ### Added

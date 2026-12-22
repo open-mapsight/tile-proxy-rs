@@ -842,3 +842,189 @@ fn http_mapbox_full_flow_style_tilejson_tiles_sprites_glyphs_and_redirects() {
         ProxyError::user("Could not fetch upstream map asset")
     );
 }
+
+#[test]
+fn hidpi_sprites_and_array_sprite_rewriting() {
+    let d = TempDir::new("mb_hidpi_sprites");
+    let assets = d.0.join("assets");
+    std::fs::create_dir_all(assets.join("styles")).unwrap();
+    std::fs::create_dir_all(assets.join("sprites")).unwrap();
+    std::fs::write(
+        assets.join("styles/city.json"),
+        json!({
+            "version": 8,
+            "sprite": [
+                {"id": "default", "url": "../sprites/city_sprite"},
+                {"id": "secondary", "url": "../sprites/secondary"}
+            ],
+            "sources": {},
+            "layers": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(assets.join("sprites/city_sprite@2x.json"), r#"{"scale":2}"#).unwrap();
+    std::fs::write(assets.join("sprites/city_sprite@3x.png"), b"png3x").unwrap();
+    std::fs::write(
+        assets.join("sprites/secondary@2x.json"),
+        r#"{"secondary":true}"#,
+    )
+    .unwrap();
+
+    let cfg = ProxyConfig::from_value(json!({
+        "cacheServerPath": d.s("cache"),
+        "mapAssetBasePath": "/map-assets",
+        "styles": {
+            "city-default": {
+                "upstreamStyleUrl": format!("file://{}/styles/city.json", assets.display()),
+                "allowedSchemes": ["file"],
+                "allowedPathPrefixes": [format!("{}/", assets.display())]
+            }
+        }
+    }))
+    .unwrap();
+
+    let t = now();
+    let style_resp =
+        mapbox::handle_request(&cfg, "/map-assets/styles/city-default.json", t).unwrap();
+    let style: Value = serde_json::from_slice(style_resp.body.as_ref().unwrap()).unwrap();
+    let sprites = style["sprite"].as_array().unwrap();
+    assert_eq!(sprites.len(), 2);
+    let primary = sprites[0]["url"].as_str().unwrap();
+    let secondary = sprites[1]["url"].as_str().unwrap();
+    assert!(primary.starts_with("/map-assets/sprites/city-default/"));
+    assert!(secondary.starts_with("/map-assets/sprites/city-default/"));
+
+    let j2 = mapbox::handle_request(&cfg, &format!("{primary}@2x.json"), t).unwrap();
+    assert_eq!(j2.mime_type.as_deref(), Some("application/json"));
+    assert_eq!(j2.body.as_deref(), Some(&br#"{"scale":2}"#[..]));
+
+    let p3 = mapbox::handle_request(&cfg, &format!("{primary}@3x.png"), t).unwrap();
+    assert_eq!(p3.mime_type.as_deref(), Some("image/png"));
+    assert_eq!(p3.body.as_deref(), Some(&b"png3x"[..]));
+
+    let s2 = mapbox::handle_request(&cfg, &format!("{secondary}@2x.json"), t).unwrap();
+    assert_eq!(s2.body.as_deref(), Some(&br#"{"secondary":true}"#[..]));
+
+    let bad = mapbox::handle_request(&cfg, &format!("{primary}@5x.png"), t).unwrap_err();
+    assert_eq!(bad, ProxyError::user("Unsupported map asset route"));
+}
+
+#[test]
+fn glyphs_reverse_map_fonts_glyph_font_map_and_local_glyphs_override() {
+    let d = TempDir::new("mb_glyphs_both");
+    let assets = d.0.join("assets");
+    let local_glyphs = d.0.join("local_glyphs");
+    std::fs::create_dir_all(assets.join("styles")).unwrap();
+    std::fs::create_dir_all(assets.join("fonts/Roboto Regular")).unwrap();
+    std::fs::create_dir_all(assets.join("fonts/Noto Sans Regular")).unwrap();
+    std::fs::create_dir_all(local_glyphs.join("Ubuntu Regular")).unwrap();
+
+    std::fs::write(
+        assets.join("styles/city.json"),
+        json!({
+            "version": 8,
+            "glyphs": "../fonts/{fontstack}/{range}.pbf",
+            "sources": {},
+            "layers": [
+                {"id": "lbl", "type": "symbol", "layout": {"text-font": ["Roboto Regular"]}}
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        assets.join("fonts/Roboto Regular/0-255.pbf"),
+        b"roboto-0-255",
+    )
+    .unwrap();
+    std::fs::write(
+        assets.join("fonts/Roboto Regular/256-511.pbf"),
+        b"roboto-256-511",
+    )
+    .unwrap();
+    std::fs::write(
+        assets.join("fonts/Noto Sans Regular/256-511.pbf"),
+        b"noto-256-511",
+    )
+    .unwrap();
+    std::fs::write(
+        local_glyphs.join("Ubuntu Regular/0-255.pbf"),
+        b"ubuntu-local-0-255",
+    )
+    .unwrap();
+
+    let cfg = ProxyConfig::from_value(json!({
+        "cacheServerPath": d.s("cache"),
+        "mapAssetBasePath": "/map-assets",
+        "styles": {
+            "city-default": {
+                "upstreamStyleUrl": format!("file://{}/styles/city.json", assets.display()),
+                "allowedSchemes": ["file"],
+                "allowedPathPrefixes": [
+                    format!("{}/", assets.display()),
+                    format!("{}/", local_glyphs.display())
+                ],
+                "localGlyphs": format!("file://{}/{{fontstack}}/{{range}}.pbf", local_glyphs.display()),
+                "glyphFontMap": {
+                    "Ubuntu Regular": "Roboto Regular"
+                },
+                "transforms": [
+                    {
+                        "op": "mapFonts",
+                        "fonts": {
+                            "Missing Font": "Ubuntu Regular",
+                            "Noto Sans Regular": "Ubuntu Regular",
+                            "Roboto Regular": "Ubuntu Regular"
+                        }
+                    }
+                ]
+            }
+        }
+    }))
+    .unwrap();
+
+    let t = now();
+    let style_resp =
+        mapbox::handle_request(&cfg, "/map-assets/styles/city-default.json", t).unwrap();
+    let style: Value = serde_json::from_slice(style_resp.body.as_ref().unwrap()).unwrap();
+    assert_eq!(
+        style["layers"][0]["layout"]["text-font"],
+        json!(["Ubuntu Regular"])
+    );
+    let glyphs_tpl = style["glyphs"].as_str().unwrap();
+
+    // 1. Range present locally -> genuine Ubuntu SDF PBF wins over upstream.
+    let local_url = glyphs_tpl
+        .replace("{fontstack}", "Ubuntu%20Regular")
+        .replace("{range}", "0-255");
+    let r_local = mapbox::handle_request(&cfg, &local_url, t).unwrap();
+    assert_eq!(r_local.mime_type.as_deref(), Some("application/x-protobuf"));
+    assert_eq!(r_local.body.as_deref(), Some(&b"ubuntu-local-0-255"[..]));
+
+    // 2. Range missing locally (256-511) -> seamlessly falls back via glyphFontMap ("Roboto Regular")
+    //    ahead of reverse mapFonts order ("Missing Font", "Noto Sans Regular").
+    let fallback_url = glyphs_tpl
+        .replace("{fontstack}", "Ubuntu%20Regular")
+        .replace("{range}", "256-511");
+    let r_fallback = mapbox::handle_request(&cfg, &fallback_url, t).unwrap();
+    assert_eq!(
+        r_fallback.mime_type.as_deref(),
+        Some("application/x-protobuf")
+    );
+    assert_eq!(r_fallback.body.as_deref(), Some(&b"roboto-256-511"[..]));
+
+    // 3. Comma-separated stack still hits local Ubuntu Regular for 0-255.
+    let multi_url = glyphs_tpl
+        .replace("{fontstack}", "Ubuntu%20Regular,Fallback")
+        .replace("{range}", "0-255");
+    let r_multi = mapbox::handle_request(&cfg, &multi_url, t).unwrap();
+    assert_eq!(r_multi.body.as_deref(), Some(&b"ubuntu-local-0-255"[..]));
+
+    // 4. Traversal in fontstack is still rejected.
+    let evil_url = glyphs_tpl
+        .replace("{fontstack}", "..%2F..%2Fetc")
+        .replace("{range}", "0-255");
+    let r_evil = mapbox::handle_request(&cfg, &evil_url, t).unwrap_err();
+    assert_eq!(r_evil, ProxyError::user("Upstream URL is not allowed"));
+}
