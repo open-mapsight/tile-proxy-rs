@@ -193,6 +193,34 @@ fn concurrent_cold_misses_are_charged_once() {
 }
 
 #[test]
+fn concurrent_requests_never_see_429_for_the_tile_that_took_the_last_token() {
+    // Many independent proxies at once, so a single run covers many interleavings.
+    const PROXIES: usize = 48;
+    const CLIENTS: usize = 4;
+    let proxies: Vec<(TempDir, App)> = (0..PROXIES)
+        .map(|_| {
+            let dir = TempDir::new("last-token");
+            let budget = json!({"upstreamBudget": {"perSecond": 1e-9, "burst": 1}});
+            let app = app(config(&dir, budget), LockMode::Locked);
+            (dir, app)
+        })
+        .collect();
+    let now = now();
+    let start = std::sync::Barrier::new(PROXIES * CLIENTS);
+    let request = |app: &App| {
+        start.wait();
+        get(app, &tile(14, 7, 7), now).status
+    };
+    let statuses: Vec<u16> = std::thread::scope(|s| {
+        let clients = proxies.iter().flat_map(|(_, app)| [app; CLIENTS]);
+        let handles: Vec<_> = clients.map(|app| s.spawn(|| request(app))).collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(statuses, vec![200; PROXIES * CLIENTS]);
+    assert!(proxies.iter().all(|(_, app)| fetches(app) == 1));
+}
+
+#[test]
 fn daily_cap_survives_a_restart_through_the_state_file() {
     let dir = TempDir::new("daily");
     let cfg = config(

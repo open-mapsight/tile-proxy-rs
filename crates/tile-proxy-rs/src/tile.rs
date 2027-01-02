@@ -202,17 +202,21 @@ impl TileService {
             }
         }
         let cache_path = get_cache_path(&self.cfg, &args);
-        if (head || self.budget.is_some()) && !Path::new(&metadata_path(&cache_path)).exists() {
+        let never_cached = || !Path::new(&metadata_path(&cache_path)).exists();
+        if (head || self.budget.is_some()) && never_cached() {
             // Never cached (the lock file comes first). Refuse what would be refused
             // anyway before taking the lock creates the lock file and directories.
             if head {
                 return Err(ProxyError::NotFound);
             }
-            if let Some(b) = &self.budget {
-                b.check(now as f64)
-                    .map_err(|d| ProxyError::TooManyRequests {
-                        retry_after: d.retry_after(),
-                    })?;
+            if let Some(Err(denied)) = self.budget.as_ref().map(|b| b.check(now as f64)) {
+                // A concurrent request may have just spent the last token on this
+                // very tile. It took the lock first, so wait for its result.
+                if never_cached() {
+                    return Err(ProxyError::TooManyRequests {
+                        retry_after: denied.retry_after(),
+                    });
+                }
             }
         }
         if self.mode == LockMode::LockFree {

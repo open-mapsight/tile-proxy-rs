@@ -28,6 +28,10 @@ pub const DEFAULT_STALE_BROWSER_TTL: i64 = 3600;
 const DAY: i64 = 86_400;
 /// `Retry-After` while the cache filesystem is below `minFreeBytes`.
 const LOW_DISK_RETRY_AFTER: u64 = 300;
+/// A charge carries its request's start time, so it can lag behind the latest
+/// charge by the time spent waiting for a tile lock. A larger gap means that
+/// the clock was set back.
+const MAX_REQUEST_LAG: f64 = 600.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BudgetConfig {
@@ -149,6 +153,9 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
     let mut p = path;
     while !p.exists() {
         p = p.parent()?;
+        if p.as_os_str().is_empty() {
+            p = Path::new("."); // relative path
+        }
     }
     let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
@@ -253,9 +260,14 @@ impl UpstreamBudget {
             }
         }
         let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if s.at - now > MAX_REQUEST_LAG {
+            // Resume the refill from here instead of waiting for the clock to catch up.
+            s.at = now;
+        }
         let day = utc_day(now);
         let count = if s.day == day { s.count } else { 0 };
-        if self.cfg.per_day.is_some_and(|limit| count >= limit) {
+        // Without `perDay`, only an unreadable state file sets the count to `u64::MAX`.
+        if count >= self.cfg.per_day.unwrap_or(u64::MAX) {
             self.stats.denied_daily.fetch_add(1, Ordering::Relaxed);
             let until_midnight = (day + 1) * DAY - now.floor() as i64;
             return Err(Denied::Daily(until_midnight.max(1) as u64));
@@ -371,6 +383,57 @@ mod tests {
         let b = UpstreamBudget::new(c, None, T0 + 20.0);
         assert!(matches!(b.try_spend(T0 + 20.0), Err(Denied::Daily(_))));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unreadable_state_without_a_daily_cap_fails_closed_until_the_next_day() {
+        let dir = tmp("unreadable");
+        let file = dir.join("budget.json");
+        std::fs::write(&file, b"{not json").unwrap();
+        let c = cfg(json!({"perSecond": 1, "burst": 5, "stateFile": file.to_str().unwrap()}));
+        let b = UpstreamBudget::new(c, None, T0);
+        assert!(matches!(b.try_spend(T0 + 10.0), Err(Denied::Daily(_))));
+        assert_eq!(b.try_spend(T0 + DAY as f64), Ok(()));
+        assert_eq!(b.spent_today(T0 + DAY as f64), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn refill_resumes_after_the_clock_was_wrong() {
+        let wrong = T0 + 365.0 * DAY as f64;
+        // State written while the clock was a year ahead.
+        let dir = tmp("clock");
+        let file = dir.join("budget.json");
+        let state = json!({"tokens": 0.0, "at": wrong, "utcDay": utc_day(wrong), "count": 1});
+        std::fs::write(&file, state.to_string()).unwrap();
+        let c = cfg(json!({"perSecond": 1, "burst": 5, "stateFile": file.to_str().unwrap()}));
+        let b = UpstreamBudget::new(c, None, T0);
+        assert_eq!(b.try_spend(T0), Err(Denied::Rate(1)));
+        assert_eq!(b.try_spend(T0 + 1.0), Ok(()));
+        // The same while running.
+        let b = UpstreamBudget::new(cfg(json!({"perSecond": 1, "burst": 1})), None, T0);
+        assert_eq!(b.try_spend(wrong), Ok(()));
+        assert_eq!(b.try_spend(T0), Err(Denied::Rate(1)));
+        assert_eq!(b.try_spend(T0 + 1.0), Ok(()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_request_that_waited_for_its_lock_adds_no_refill() {
+        let b = UpstreamBudget::new(cfg(json!({"perSecond": 1, "burst": 1})), None, T0);
+        assert_eq!(b.try_spend(T0 + 30.0), Ok(()));
+        assert_eq!(
+            b.try_spend(T0),
+            Err(Denied::Rate(1)),
+            "started 30 s earlier"
+        );
+        assert_eq!(b.try_spend(T0 + 30.0), Err(Denied::Rate(1)));
+        assert_eq!(b.try_spend(T0 + 31.0), Ok(()));
+    }
+
+    #[test]
+    fn free_space_of_a_relative_path_that_does_not_exist_yet() {
+        assert!(free_bytes(Path::new("not-created-yet/cache")).is_some_and(|free| free > 0));
     }
 
     #[test]
