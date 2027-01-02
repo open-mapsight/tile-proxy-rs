@@ -12,16 +12,18 @@
 //! request transparently re-runs on the locked path, so cache *writes* keep
 //! PHP's mutual exclusion and only the warm-hit bookkeeping is skipped.
 
+use crate::budget::UpstreamBudget;
 use crate::config::ProxyConfig;
 use crate::error::{ProxyError, ProxyResult};
 use crate::http::{not_modified_since, weak_etag, TileResponse};
 use crate::lock::{self, FileLock};
 use crate::metadata::{Metadata, Scope};
 use crate::php;
-use crate::pipeline::{run_pipeline, ReqArgs, RunCtx, TileResult};
+use crate::pipeline::{run_pipeline, FetchGate, ReqArgs, RunCtx, TileResult};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockMode {
@@ -55,6 +57,8 @@ pub struct TileService {
     pub allow_rust_ops: bool,
     pub allow_loopback_upstream: bool,
     pub stats: TileStats,
+    /// Rust-only `upstreamBudget`, shared by every request of this process.
+    pub budget: Option<Arc<UpstreamBudget>>,
 }
 
 /// Raster coordinates must be plain decimal integers. PHP interpolates
@@ -133,12 +137,21 @@ pub fn build_tile_response(res: &mut TileResult, if_modified_since: Option<&str>
 
 impl TileService {
     pub fn new(cfg: ProxyConfig, mode: LockMode) -> Self {
+        let budget = cfg.upstream_budget.clone().map(|b| {
+            let cache_dir = cfg.cache_server_path.as_ref().map(PathBuf::from);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            Arc::new(UpstreamBudget::new(b, cache_dir, now))
+        });
         TileService {
             cfg,
             mode,
             allow_rust_ops: false,
             allow_loopback_upstream: false,
             stats: TileStats::default(),
+            budget,
         }
     }
 
@@ -146,9 +159,14 @@ impl TileService {
         self.cfg.ops()
     }
 
-    fn ctx(&self, now: i64, read_only: bool) -> RunCtx {
+    fn ctx(&self, now: i64, read_only: bool, head: bool) -> RunCtx {
         let mut c = RunCtx::new(now);
         c.read_only = read_only;
+        c.fetch_gate = match (&self.budget, head) {
+            (_, true) => FetchGate::Closed,
+            (Some(b), false) => FetchGate::Budget(Arc::clone(b)),
+            (None, false) => FetchGate::Open,
+        };
         c.allow_rust_ops = self.allow_rust_ops;
         c.allow_loopback_upstream = self.allow_loopback_upstream;
         c.log_errors = self.cfg.log_errors;
@@ -162,9 +180,41 @@ impl TileService {
         if_modified_since: Option<&str>,
         now: i64,
     ) -> ProxyResult<TileResponse> {
+        self.handle_request(query, if_modified_since, now, false)
+    }
+
+    /// [`Self::handle`] for GET (`head == false`) or HEAD. HEAD never fetches
+    /// upstream: it answers from the cache, expired or not, or with `404`.
+    pub fn handle_request(
+        &self,
+        query: &[(String, String)],
+        if_modified_since: Option<&str>,
+        now: i64,
+        head: bool,
+    ) -> ProxyResult<TileResponse> {
         self.stats.requests.fetch_add(1, Ordering::Relaxed);
         let args = get_req_args(&self.cfg, query)?;
+        if let Some(access) = &self.cfg.raster_access {
+            // Coordinates are validated decimal strings of at most 10 digits.
+            let n = |s: &str| s.parse::<i64>().unwrap_or(i64::MAX);
+            if !access.allows(n(&args.z), n(&args.x), n(&args.y)) {
+                return Err(ProxyError::NotFound);
+            }
+        }
         let cache_path = get_cache_path(&self.cfg, &args);
+        if (head || self.budget.is_some()) && !Path::new(&metadata_path(&cache_path)).exists() {
+            // Never cached (the lock file comes first). Refuse what would be refused
+            // anyway before taking the lock creates the lock file and directories.
+            if head {
+                return Err(ProxyError::NotFound);
+            }
+            if let Some(b) = &self.budget {
+                b.check(now as f64)
+                    .map_err(|d| ProxyError::TooManyRequests {
+                        retry_after: d.retry_after(),
+                    })?;
+            }
+        }
         if self.mode == LockMode::LockFree {
             match self.handle_lock_free(&args, &cache_path, if_modified_since, now) {
                 Ok(resp) => {
@@ -178,7 +228,7 @@ impl TileService {
                 }
             }
         }
-        self.handle_locked(&args, &cache_path, if_modified_since, now)
+        self.handle_locked_request(&args, &cache_path, if_modified_since, now, head)
     }
 
     /// PHP-equivalent path.
@@ -188,6 +238,17 @@ impl TileService {
         cache_path: &str,
         ims: Option<&str>,
         now: i64,
+    ) -> ProxyResult<TileResponse> {
+        self.handle_locked_request(args, cache_path, ims, now, false)
+    }
+
+    fn handle_locked_request(
+        &self,
+        args: &ReqArgs,
+        cache_path: &str,
+        ims: Option<&str>,
+        now: i64,
+        head: bool,
     ) -> ProxyResult<TileResponse> {
         self.stats.locked_runs.fetch_add(1, Ordering::Relaxed);
         let meta_path = metadata_path(cache_path);
@@ -201,7 +262,7 @@ impl TileService {
             }
         }
         let mut meta = Metadata::new(&meta_path);
-        let mut ctx = self.ctx(now, false);
+        let mut ctx = self.ctx(now, false, head);
         let ops = self.ops();
         let mut meta_saved = false;
         let result = (|| {
@@ -242,7 +303,7 @@ impl TileService {
         now: i64,
     ) -> ProxyResult<TileResponse> {
         let mut meta = Metadata::new(metadata_path(cache_path));
-        let mut ctx = self.ctx(now, true);
+        let mut ctx = self.ctx(now, true, false);
         let ops = self.ops();
         let mut res = run_pipeline(&ops, args, cache_path, &Scope::root(), &mut meta, &mut ctx)?;
         if res.failure.is_some() || meta.is_dirty() {

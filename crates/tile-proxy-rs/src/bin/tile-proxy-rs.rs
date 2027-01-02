@@ -16,6 +16,7 @@ USAGE:
                       [--etag] [--allow-rust-ops] [--allow-loopback-upstream]
                       [--workers N] [--admin-path /__tile-proxy]
   tile-proxy-rs check-config FILE.jsonc
+  tile-proxy-rs prune --config FILE.jsonc --max-age-days N
   tile-proxy-rs cache-path --config FILE.jsonc --query 'z=15&x=17341&y=10784[&prefix=..]'
   tile-proxy-rs apply-ops --ops OPS.json --in IN.png --out OUT.png
   tile-proxy-rs synth --z Z --x X --y Y --out OUT.png [--ops OPS.json]
@@ -34,6 +35,11 @@ MODES:
   --allow-rust-ops           accept tint/recolor/brightness/contrast/opacity/grayscale ops
                              (the PHP Processor rejects them with \"No op handler\")
   --allow-loopback-upstream  permit HTTP(S) upstream fetches to loopback addresses (127.0.0.1, ::1)
+
+PRUNE:
+  Port of PHP CachePruner::prune(): deletes raster cache step files written more than N days
+  ago, then their -.metadata lock files once no step is left. Skips tiles in use, symlinks
+  and the Mapbox asset cache; never contacts upstream.
 ";
 
 struct Args(Vec<String>);
@@ -168,6 +174,29 @@ fn run(args: Args) -> Result<(), String> {
                 };
                 println!("    #{i} {name}{ext}");
             }
+            match &cfg.raster_access {
+                Some(a) => println!(
+                    "  rasterAccess      zoom {}..{}, tileBounds {}, buffer {}  [Rust extension]",
+                    a.min_zoom.map_or("-".into(), |z| z.to_string()),
+                    a.max_zoom.map_or("-".into(), |z| z.to_string()),
+                    a.tile_bounds.map_or("-".into(), |b| format!("{b:?}")),
+                    a.tile_bounds_buffer
+                ),
+                None => println!("  rasterAccess      -"),
+            }
+            match &cfg.upstream_budget {
+                Some(b) => println!(
+                    "  upstreamBudget    {}/s, burst {}, per day {}, min free {}, state {}  [Rust extension]",
+                    b.per_second,
+                    b.burst,
+                    b.per_day.map_or("-".into(), |d| d.to_string()),
+                    b.min_free_bytes.map_or("-".into(), |d| d.to_string()),
+                    b.state_file
+                        .as_ref()
+                        .map_or("-".into(), |p| p.display().to_string())
+                ),
+                None => println!("  upstreamBudget    -"),
+            }
             println!(
                 "  styles            {}",
                 cfg.get("styles")
@@ -183,6 +212,26 @@ fn run(args: Args) -> Result<(), String> {
                     &cfg.map_asset_base_path
                 }
             );
+            Ok(())
+        }
+        Some("prune") => {
+            let cfg = ProxyConfig::from_file(&PathBuf::from(args.req("--config")?))
+                .map_err(|e| e.to_string())?;
+            let days: i64 = args
+                .req("--max-age-days")?
+                .parse()
+                .map_err(|_| "bad --max-age-days".to_string())?;
+            let root = cfg
+                .cache_server_path
+                .as_deref()
+                .ok_or("config has no cacheServerPath")?;
+            let n = tile_proxy_rs::prune::prune(
+                root,
+                days.checked_mul(86_400).ok_or("bad --max-age-days")?,
+                server::now_unix(),
+            )
+            .map_err(|e| e.to_string())?;
+            println!("{n} files removed");
             Ok(())
         }
         Some("cache-path") => {

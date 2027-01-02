@@ -24,6 +24,8 @@ A standalone Rust HTTP/HTTPS, WMS, raster-pipeline, and Mapbox/MapLibre style ti
   - Concurrent cold misses serialize on the per-tile lock so N concurrent misses trigger exactly 1 upstream fetch.
   - Supports both default **locked** mode (PHP-equivalent `flock` + `touch` on every hit) and `--no-atime-lock` **lock-free** warm hits (falling back to locked writes on cold/stale misses).
   - Preserves `tile-proxy` 2.8.0 failure semantics: `last4xx` / `last5xx` metadata cooldowns (including `408`/`425`/`429`, timeouts, `Content-Type` mismatches, empty bodies, and undecodable images), shortened `cacheBrowserTtlFail` on failed sources/merges, cooldown persistence on pipeline errors, `Last-Modified`, `Expires`, `Cache-Control`, and `If-Modified-Since` → `304 Not Modified`.
+- **Public Endpoint Limits (`access.rs`, `budget.rs`, Rust-only):** `rasterAccess` zoom and area limits and an `upstreamBudget` (token bucket, daily cap, minimum free disk, persisted state) for raster tiles; an expired cached tile is served while the budget is spent. See [Public endpoint limits](#public-endpoint-limits-rust-only).
+- **Cache Pruning (`prune.rs`):** `tile-proxy-rs prune` ports PHP's `CachePruner` for cron jobs without a PHP runtime.
 - **Mapbox / MapLibre Style Proxy (`mapbox/`):**
   - **Style JSON** (`/styles/{style}.json`): upstream fetch & cache, all 6 transforms (`removeLayersById`, `removeLayersByIdContains`, `removeLayersByIdPrefixExcept`, `setLayerProperties`, `mapFonts`, `mergeAdjacentLayers`), `tileBounds` enforcement & advertised bounds intersection, `mapsight:attribution`, `ol:webfonts` override, and rewriting of TileJSON, direct tile templates, string or multi-source array sprites, and glyphs.
   - **TileJSON** (`/tilejson/{style}/{source}.json`), **vector tiles** (`/tiles/{style}/{source}/{idx}/{z}/{x}/{y}.pbf`), **sprites** (`/sprites/{style}/{b64}[@2x|@3x|@4x].{json|png}`), **glyphs** (`/glyphs/{style}/{b64}/{fontstack}/{range}.pbf`, with optional `localGlyphs` `file://` SDF PBF overrides plus automatic `glyphFontMap` / reverse-`mapFonts` upstream fallback), and **Fontsource web-fonts** (`/fonts/{style}/{family}/{weight}[-italic].css` & `.woff2`).
@@ -89,7 +91,38 @@ target/release/tile-proxy-rs serve --config /path/to/config.jsonc --listen 127.0
 | `--blocking-threads N` | Max blocking pool threads (default `128`). |
 | `--admin-path /__tile-proxy` | Expose JSON runtime & lock stats at `GET {admin-path}/stats`. |
 
-Other subcommands: `check-config`, `cache-path`, `apply-ops`, `synth`, `golden`, `--version`.
+Other subcommands: `check-config`, `prune`, `cache-path`, `apply-ops`, `synth`, `golden`, `--version`.
+
+`tile-proxy-rs prune --config FILE.jsonc --max-age-days N` deletes raster cache step files written more than `N` days ago, then each tile's `-.metadata` lock file once no step is left, exactly like PHP's `CachePruner::prune()`: tiles locked by a request are skipped, symlinks and the Mapbox asset cache are never touched, empty directories are removed and nothing is fetched. Choose `N` above the longest `cacheServerTtl`, so pruning never forces an extra upstream download.
+
+## Public Endpoint Limits (Rust-only)
+
+Two optional root keys restrict a proxy that is reachable by anyone, for example in front of the OpenStreetMap tile servers, whose [usage policy](https://operations.osmfoundation.org/policies/tiles/) forbids bulk downloads. PHP ignores both keys, so one config still serves both implementations. They apply to raster `ops`; style routes keep their per-style `tileBounds`.
+
+```jsonc
+{
+  "rasterAccess": {
+    "minZoom": 8,
+    "maxZoom": 16,
+    "tileBounds": [-0.51, 51.28, 0.33, 51.69], // [west, south, east, north], EPSG:4326
+    "tileBoundsBuffer": 1                      // extra tiles around the bounds at every zoom
+  },
+  "upstreamBudget": {
+    "perSecond": 1,                            // token refill rate
+    "burst": 50,                               // bucket size
+    "perDay": 5000,                            // optional cap per UTC day
+    "minFreeBytes": 1073741824,                // optional: no fetches when cacheServerPath's filesystem is nearly full
+    "stateFile": "/var/lib/tile-proxy/budget.json", // optional: keep the day's count across restarts
+    "staleBrowserTtl": 3600                    // default 3600
+  }
+}
+```
+
+- **`rasterAccess`:** tiles outside the zoom range, or whose extent does not intersect `tileBounds` (same semantics and validation as the style option) widened by `tileBoundsBuffer` tiles, get `404 tile not found` before the cache or upstream is touched.
+- **`upstreamBudget`:** charged only when a raster source actually needs an upstream fetch (cold miss or expired entry), after the per-tile lock has serialised concurrent misses, so warm hits and stampedes cost nothing extra. When it is spent, an **expired cached copy is served** with `Cache-Control: public, max-age={staleBrowserTtl}` (an old tile beats a hole in the map, and the short TTL brings the browser back once the budget recovers); without a cached copy the response is `429` with `Retry-After` and `Cache-Control: no-store`. A tile that was never cached is checked before its per-tile lock file is created, so refused requests leave nothing on disk. Merge overlays that are refused fall back like a failed overlay. One process should own a `stateFile`; an unreadable state file refuses fetches until the next UTC day. `--admin-path` stats include the budget counters.
+- **HEAD** requests for raster tiles never fetch upstream: they answer from the cache, expired or not, or with `404` (also without creating a lock file).
+
+Identifying the caller (`Origin`/`Referer` allow-lists), CORS headers and per-client rate limits belong in the reverse proxy in front.
 
 ## Deliberate Divergences from PHP
 
@@ -97,7 +130,8 @@ Other subcommands: `check-config`, `cache-path`, `apply-ops`, `synth`, `golden`,
 2. **SSRF protection enabled by default:** HTTP(S) upstreams targeting private, loopback, link-local, or cloud-metadata IPs are blocked unless explicitly permitted (`--allow-loopback-upstream`, `upstreamHttp.allowLoopback`, `upstreamHttp.allowPrivateIps`, or `upstreamHttp.allowedCidrs`), and every redirect hop is re-validated.
 3. **`fonts/` routing in combined configs:** When both `ops` and `styles` are configured, `/map-assets/fonts/...` routes are dispatched to the Mapbox style proxy (so `metadata["ol:webfonts"]` works in combined configurations, not only styles-only configs).
 4. **HTTP framing & headers:** Hyper always emits `Content-Length` on `4xx`/`5xx` bodies (PHP's `php -S` omits it with `Connection: close`), and `text/css` responses send `Content-Type: text/css` without PHP SAPI's implicit `;charset=UTF-8` suffix.
-5. **Raster codec scope:** Pure-Rust raster operations (`colorKey`, `colorFilter`, `merge`, `encode`) decode/encode PNG directly; warm hits serve any cached MIME type (`image/jpeg`, `image/webp`, `image/png`, `application/x-protobuf`, etc.) byte-identically.
+5. **Methods:** Only `GET` and `HEAD` are served; other methods get `405` with `Allow: GET, HEAD`. Raster `HEAD` requests never fetch upstream (PHP runs the full pipeline).
+6. **Raster codec scope:** Pure-Rust raster operations (`colorKey`, `colorFilter`, `merge`, `encode`) decode/encode PNG directly; warm hits serve any cached MIME type (`image/jpeg`, `image/webp`, `image/png`, `application/x-protobuf`, etc.) byte-identically.
 
 ## Testing & Benchmarking
 

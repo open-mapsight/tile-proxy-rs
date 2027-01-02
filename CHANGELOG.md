@@ -2,6 +2,16 @@
 
 All notable changes to `tile-proxy-rs` are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Public endpoint limits (Rust-only, ignored by PHP):** `rasterAccess` (`minZoom`, `maxZoom`, `tileBounds`, `tileBoundsBuffer`) answers `404` for raster tiles outside the configured zooms or area before the cache or upstream is touched. `upstreamBudget` (`perSecond`, `burst`, `perDay`, `minFreeBytes`, `stateFile`, `staleBrowserTtl`) charges each raster upstream fetch after the per-tile lock; when it is spent, expired cached tiles are served with a short browser TTL and uncached ones get `429` with `Retry-After`. Budget counters appear in `--admin-path` stats and `check-config` prints both settings.
+- **`prune` subcommand:** port of `CachePruner::prune()` (`tile-proxy-rs prune --config FILE --max-age-days N`) for cache cleanup without a PHP runtime.
+
+### Changed
+- Raster `HEAD` requests never fetch upstream; they answer from the cache (expired or not) or with `404`.
+- Methods other than `GET` and `HEAD` get `405` with `Allow: GET, HEAD`.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

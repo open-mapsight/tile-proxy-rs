@@ -12,6 +12,7 @@
 //! `-{name}-{N-1}`, while `Last-Modified` comes from the freshness check on
 //! `-{name}-0` performed by `SrcOp` (exactly as PHP caches `cacheMTime`).
 
+use crate::budget::UpstreamBudget;
 use crate::error::{ProxyError, ProxyResult};
 use crate::metadata::{Metadata, Scope};
 use crate::mime;
@@ -23,6 +24,20 @@ use crate::wms;
 use serde_json::{Map, Value};
 use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+/// Whether a raster source may contact its upstream when the cache cannot serve.
+#[derive(Debug, Clone, Default)]
+pub enum FetchGate {
+    /// PHP behaviour: fetch whenever the cache entry is missing or expired.
+    #[default]
+    Open,
+    /// `upstreamBudget`: charge each fetch; when spent, serve the expired
+    /// copy with `staleBrowserTtl`, or `429` without one.
+    Budget(Arc<UpstreamBudget>),
+    /// HEAD: never fetch; serve whatever is cached, `404` when nothing is.
+    Closed,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReqArgs {
@@ -50,6 +65,8 @@ pub struct RunCtx {
     pub log_errors: bool,
     /// Number of upstream fetch attempts (tests assert warm hits do none).
     pub fetches: u32,
+    /// Rust-only fetch policy (`upstreamBudget`, HEAD requests).
+    pub fetch_gate: FetchGate,
 }
 
 impl RunCtx {
@@ -62,6 +79,7 @@ impl RunCtx {
             allow_loopback_upstream: false,
             log_errors: false,
             fetches: 0,
+            fetch_gate: FetchGate::Open,
         }
     }
 }
@@ -360,6 +378,18 @@ fn src_op(
         if ctx.read_only {
             return Err(ProxyError::NeedsLock);
         }
+        if let Some(refused) = gate_refusal(ctx) {
+            if res.get_cache_mtime().is_none() {
+                return Err(refused);
+            }
+            // Expired copy instead of a hole in the map; revisit once budget recovers.
+            if let FetchGate::Budget(b) = &ctx.fetch_gate {
+                b.stats.stale_served.fetch_add(1, Ordering::Relaxed);
+                let ttl = b.cfg.stale_browser_ttl;
+                res.cache_browser_ttl = Some(res.cache_browser_ttl.map_or(ttl, |c| c.min(ttl)));
+            }
+            return Ok(());
+        }
         ctx.fetches += 1;
         let url = src_url(cfg, res)?;
         let mime_type = cfg.get("mimeType").and_then(|v| v.as_str());
@@ -411,6 +441,21 @@ fn src_op(
         }
     }
     Ok(())
+}
+
+/// The error to answer with when the fetch gate refuses an upstream fetch.
+fn gate_refusal(ctx: &RunCtx) -> Option<ProxyError> {
+    match &ctx.fetch_gate {
+        FetchGate::Open => None,
+        FetchGate::Closed => Some(ProxyError::NotFound),
+        FetchGate::Budget(b) => {
+            b.try_spend(ctx.now as f64)
+                .err()
+                .map(|d| ProxyError::TooManyRequests {
+                    retry_after: d.retry_after(),
+                })
+        }
+    }
 }
 
 /// `SrcOp::getSrcUrl()`

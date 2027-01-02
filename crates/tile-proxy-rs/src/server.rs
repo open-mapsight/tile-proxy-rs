@@ -74,6 +74,33 @@ impl App {
         if_none_match: Option<&str>,
         now: i64,
     ) -> WireResponse {
+        self.handle_method("GET", request_uri, if_modified_since, if_none_match, now)
+    }
+
+    /// [`Self::handle`] for any method: GET and HEAD are served (HEAD never
+    /// fetches raster tiles upstream), everything else gets `405`.
+    pub fn handle_method(
+        &self,
+        method: &str,
+        request_uri: &str,
+        if_modified_since: Option<&str>,
+        if_none_match: Option<&str>,
+        now: i64,
+    ) -> WireResponse {
+        let head = match method {
+            "GET" => false,
+            "HEAD" => true,
+            _ => {
+                return WireResponse {
+                    status: 405,
+                    headers: vec![
+                        ("Allow", "GET, HEAD".into()),
+                        ("Content-Type", crate::http::PHP_DEFAULT_CONTENT_TYPE.into()),
+                    ],
+                    body: Vec::new(),
+                }
+            }
+        };
         let (path, query) = match request_uri.split_once('?') {
             Some((p, q)) => (p, q),
             None => (request_uri, ""),
@@ -91,7 +118,7 @@ impl App {
             mapbox::handle_request_with_options(cfg, request_uri, now, mb_opts)
         } else if cfg.has_ops() {
             let q = php::parse_query(query);
-            self.tiles.handle(&q, if_modified_since, now)
+            self.tiles.handle_request(&q, if_modified_since, now, head)
         } else if cfg.has_styles() {
             mapbox::handle_request_with_options(cfg, request_uri, now, mb_opts)
         } else {
@@ -132,6 +159,14 @@ impl App {
             },
             "rssKb": rss,
             "peakRssKb": hwm,
+            "upstreamBudget": self.tiles.budget.as_ref().map(|b| serde_json::json!({
+                "spentToday": b.spent_today(now_unix() as f64),
+                "spent": b.stats.spent.load(Ordering::Relaxed),
+                "deniedRate": b.stats.denied_rate.load(Ordering::Relaxed),
+                "deniedDaily": b.stats.denied_daily.load(Ordering::Relaxed),
+                "deniedDisk": b.stats.denied_disk.load(Ordering::Relaxed),
+                "staleServed": b.stats.stale_served.load(Ordering::Relaxed),
+            })),
         });
         WireResponse {
             status: 200,
@@ -174,6 +209,7 @@ fn to_axum(w: WireResponse) -> Response {
 }
 
 async fn handler(State(app): State<Arc<App>>, req: Request) -> Response {
+    let method = req.method().as_str().to_string();
     let (uri, ims, inm) = {
         let uri = req
             .uri()
@@ -192,7 +228,7 @@ async fn handler(State(app): State<Arc<App>>, req: Request) -> Response {
     };
     drop(req);
     let wire = tokio::task::spawn_blocking(move || {
-        app.handle(&uri, ims.as_deref(), inm.as_deref(), now_unix())
+        app.handle_method(&method, &uri, ims.as_deref(), inm.as_deref(), now_unix())
     })
     .await;
     match wire {
