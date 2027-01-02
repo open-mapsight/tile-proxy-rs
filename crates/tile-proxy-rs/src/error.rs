@@ -10,6 +10,11 @@ pub enum ProxyError {
     Runtime(String),
     /// Route PHP serves but this Rust companion deliberately does not (501).
     NotImplemented(String),
+    /// Raster tile outside `rasterAccess`, or a HEAD request for an uncached
+    /// tile (HEAD never fetches upstream) → `404`, like a missing tile.
+    NotFound,
+    /// `upstreamBudget` refused a fetch and no cached copy exists → `429`.
+    TooManyRequests { retry_after: u64 },
     /// Internal: the lock-free fast path hit something that needs a write
     /// (upstream fetch / cache checkpoint) and must re-run under the lock.
     NeedsLock,
@@ -27,6 +32,8 @@ impl ProxyError {
             ProxyError::User(_) => 400,
             ProxyError::Runtime(_) | ProxyError::NeedsLock => 500,
             ProxyError::NotImplemented(_) => 501,
+            ProxyError::NotFound => 404,
+            ProxyError::TooManyRequests { .. } => 429,
         }
     }
 }
@@ -38,6 +45,10 @@ impl fmt::Display for ProxyError {
                 f.write_str(m)
             }
             ProxyError::NeedsLock => f.write_str("lock-free fast path needs the per-tile lock"),
+            ProxyError::NotFound => f.write_str("tile not found"),
+            ProxyError::TooManyRequests { retry_after } => {
+                write!(f, "upstream budget exhausted, retry after {retry_after}s")
+            }
         }
     }
 }

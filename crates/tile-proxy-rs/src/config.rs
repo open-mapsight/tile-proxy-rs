@@ -5,6 +5,8 @@
 //! settings every request needs. Load-time validation is limited to things that
 //! would make *every* request fail in PHP too, plus path-safety hardening.
 
+use crate::access::RasterAccess;
+use crate::budget::BudgetConfig;
 use crate::jsonc;
 use crate::php;
 use serde_json::{Map, Value};
@@ -38,6 +40,10 @@ pub struct ProxyConfig {
     /// `Utils::mapAssetBasePath()` (`mapAssetBasePath` ?? `publicBasePath`, right-trimmed).
     pub map_asset_base_path: String,
     pub log_errors: bool,
+    /// Rust-only `rasterAccess`: zoom and area limits for raster tiles.
+    pub raster_access: Option<RasterAccess>,
+    /// Rust-only `upstreamBudget`: rate, daily and disk limits for raster upstream fetches.
+    pub upstream_budget: Option<BudgetConfig>,
 }
 
 impl ProxyConfig {
@@ -106,6 +112,8 @@ impl ProxyConfig {
         };
 
         let log_errors = matches!(root.get("logErrors"), Some(Value::Bool(true)));
+        let raster_access = RasterAccess::from_config(root).map_err(ConfigError)?;
+        let upstream_budget = BudgetConfig::from_config(root).map_err(ConfigError)?;
 
         let cfg = ProxyConfig {
             raw,
@@ -117,6 +125,8 @@ impl ProxyConfig {
             default_prefix,
             map_asset_base_path,
             log_errors,
+            raster_access,
+            upstream_budget,
         };
         cfg.validate_paths()?;
         Ok(cfg)

@@ -10,7 +10,11 @@
 //! * [`tile`] (`Base`), [`mapbox`] (`MapboxStyleProxy`, transforms, layer merger, Fontsource),
 //!   [`http`] (`HttpResponse`), [`server`] (`Proxy` routing + Axum)
 //! * [`raster`] (`Ops/ColorKeyOp`, GD semantics, PNG codec, synthetic tiles)
+//! * [`prune`] (`CachePruner`)
+//! * Rust-only public-endpoint limits: [`access`] (`rasterAccess`), [`budget`] (`upstreamBudget`)
 
+pub mod access;
+pub mod budget;
 pub mod config;
 pub mod error;
 pub mod http;
@@ -21,6 +25,7 @@ pub mod metadata;
 pub mod mime;
 pub mod php;
 pub mod pipeline;
+pub mod prune;
 pub mod raster;
 pub mod server;
 pub mod sha256;

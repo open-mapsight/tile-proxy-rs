@@ -95,6 +95,18 @@ pub fn render(
 ) -> WireResponse {
     let resp = match outcome {
         Ok(r) => r,
+        Err(ProxyError::NotFound) => TileResponse::not_found(),
+        Err(ProxyError::TooManyRequests { retry_after }) => {
+            return WireResponse {
+                status: 429,
+                headers: vec![
+                    ("Content-Type", PHP_DEFAULT_CONTENT_TYPE.into()),
+                    ("Retry-After", retry_after.to_string()),
+                    ("Cache-Control", "no-store".into()),
+                ],
+                body: Vec::new(),
+            };
+        }
         Err(e) => {
             let body = match &e {
                 ProxyError::User(m) | ProxyError::NotImplemented(m) => m.as_bytes().to_vec(),
@@ -162,6 +174,23 @@ mod tests {
             not_modified: nm,
             etag: mtime.map(|m| weak_etag(m, 10)),
         }
+    }
+
+    #[test]
+    fn access_and_budget_errors_render_as_404_and_429() {
+        let w = render(Err(ProxyError::NotFound), 0, None, RenderOptions::default());
+        assert_eq!(w.status, 404);
+        assert_eq!(w.body, NOT_FOUND_BODY);
+        let w = render(
+            Err(ProxyError::TooManyRequests { retry_after: 7 }),
+            0,
+            None,
+            RenderOptions::default(),
+        );
+        assert_eq!(w.status, 429);
+        assert_eq!(w.header("retry-after"), Some("7"));
+        assert_eq!(w.header("cache-control"), Some("no-store"));
+        assert!(w.body.is_empty());
     }
 
     #[test]
